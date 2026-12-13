@@ -311,6 +311,32 @@ const {
     () => validateConfig([{ filename: 'a', keywords: ['x'] }], [], [{ label: 'A', slug: 'a', filenames: ['a'] }]),
     'accepts valid category'
   );
+  assert.throws(
+    () => validateConfig(
+      [{ filename: 'a', keywords: ['x'] }],
+      [{ filename: 'b', sources: ['a'] }, { filename: 'b', sources: ['a'] }],
+      []
+    ),
+    /duplicate bundle filename/,
+    'catches duplicate bundle filename'
+  );
+  assert.throws(
+    () => validateConfig(
+      [{ filename: 'a', keywords: ['x'] }],
+      [],
+      [
+        { label: 'A', slug: 'a', filenames: ['a'] },
+        { label: 'B', slug: 'a', filenames: ['a'] },
+      ]
+    ),
+    /duplicate category slug/,
+    'catches duplicate category slug'
+  );
+  assert.throws(
+    () => validateConfig([{ filename: 'a', keywords: ['x'] }], [{ filename: 'a', sources: ['a'] }], []),
+    /collides with feed filename/,
+    'catches a bundle reusing a feed filename'
+  );
 
   // The shape the manage page produces: a feed with a title filter, placed
   // in a brand new category. Both must validate.
@@ -457,6 +483,25 @@ const {
     !emptyCat.archives.map((a) => a.filename).includes('category-ghost.html'),
     'a category with no feeds gets no archive page'
   );
+
+  // A category with no filenames array at all is valid config and must not
+  // crash the page build.
+  assert.doesNotThrow(
+    () => buildPages(results, [{ label: 'Empty', slug: 'empty', accent: '#607d8b' }]),
+    'a category without a filenames array does not crash the build'
+  );
+
+  // Feed content is untrusted: only http(s) links may reach href.
+  const unsafe = buildPages(
+    [{
+      feed: { filename: 'untrusted', title: 'Untrusted' },
+      items: [{ title: 'Bad link', link: 'javascript:alert(1)', pubDate: new Date().toUTCString() }],
+    }],
+    [{ label: 'Untrusted', slug: 'untrusted', filenames: ['untrusted'] }]
+  );
+  assert(!unsafe.html.includes('javascript:'), 'javascript: links are never rendered');
+  assert(unsafe.html.includes('href="#"'), 'unsafe links fall back to #');
+  assert(!unsafe.archives[0].html.includes('javascript:'), 'archive pages drop javascript: links too');
 }
 
 // --- buildHero ------------------------------------------------------------
@@ -475,13 +520,6 @@ const {
   const s1 = [mk('s1', 5 * 60 * 1000)];
   const i1 = [mk('i1', 50 * 60 * 1000)];
   const old = [mk('old1', 5 * H), mk('old2', 9 * H)];
-  const byFilename = {
-    'rourkela-breaking': { items: r1 },
-    'odisha-breaking': { items: o1 },
-    'oshb': { items: s1 },
-    'india-breaking': { items: i1 },
-    'bengaluru-power': { items: old },
-  };
   const results = [
     { feed: { filename: 'rourkela-crime', title: 'Rourkela Crime' }, items: r1 },
     { feed: { filename: 'odisha-crime', title: 'Odisha Crime' }, items: o1 },
@@ -489,12 +527,22 @@ const {
     { feed: { filename: 'india-breaking', title: 'India Breaking News' }, items: i1 },
     { feed: { filename: 'bengaluru-power', title: 'Bengaluru Power Cuts' }, items: old },
   ];
-  const hero = buildHero(results, byFilename);
+  const hero = buildHero(results);
   const titles = hero.map((w) => w.item.title);
-  assert(titles.includes('s1'), 'orphan feeds appear in hero');
-  assert(titles.includes('r1'), 'bundle feeds appear in hero');
+  assert(titles.includes('s1'), 'feeds in no bundle appear in hero');
+  assert(titles.includes('r1'), 'bundled topics appear in hero');
   assert(!titles.includes('old1') && !titles.includes('old2'), 'stale items never fill the strip');
   assert(hero.length <= 10, 'hero caps at 10');
+
+  // No hardcoded feed list: any new feed is hero-eligible.
+  const solo = [{
+    feed: { filename: 'irctc-special-train', title: 'IRCTC Special Train' },
+    items: [mk('solo1', 5 * 60 * 1000)],
+  }];
+  assert(
+    buildHero(solo).map((w) => w.item.title).includes('solo1'),
+    'a feed in no bundle and no hardcoded list still appears in hero'
+  );
 
   // Area cap: rourkela has 3 fresh candidates but takes at most 2 slots.
   const rourkelaCount = titles.filter((t) => t === 'r1' || t === 'r2' || t === 'r3').length;
@@ -507,15 +555,11 @@ const {
   // Cross-dedupe: same story via two bundles appears once.
   const d1 = [mk('Same big fire in market', 10 * 60 * 1000)];
   const d2 = [mk('Same big fire in market reported', 12 * 60 * 1000)];
-  const dupBy = {
-    'rourkela-breaking': { items: d1 },
-    'odisha-breaking': { items: d2 },
-  };
   const dupResults = [
     { feed: { filename: 'rourkela-crime', title: 'Rourkela Crime' }, items: d1 },
     { feed: { filename: 'odisha-crime', title: 'Odisha Crime' }, items: d2 },
   ];
-  const hero2 = buildHero(dupResults, dupBy);
+  const hero2 = buildHero(dupResults);
   assert.strictEqual(hero2.length, 1, 'same story across bundles appears once');
 }
 

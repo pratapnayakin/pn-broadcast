@@ -180,10 +180,12 @@ async function fetchJsonWithTimeout(url) {
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error(`fetch timeout after ${FETCH_TIMEOUT_MS}ms`)), FETCH_TIMEOUT_MS);
   });
-  // The timeout covers the whole request, not just the JSON parse.
+  // The timeout covers the whole request, not just the JSON parse. The
+  // AbortSignal also cancels the socket when the timeout wins the race.
   const req = (async () => {
     const res = await fetch(url, {
       headers: { Accept: 'application/json', 'User-Agent': 'PN Broadcast (feeds-dedup)' },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
@@ -216,26 +218,35 @@ async function fetchJsonWithRetry(url) {
  * entries that point at feeds which do not exist.
  */
 function validateConfig(feeds, bundles, categories) {
-  const seen = new Set();
+  const feedNames = new Set();
   for (const feed of feeds) {
     if (!feed.filename) throw new Error('feed missing "filename"');
-    if (seen.has(feed.filename)) throw new Error(`duplicate filename "${feed.filename}"`);
-    seen.add(feed.filename);
+    if (feedNames.has(feed.filename)) throw new Error(`duplicate filename "${feed.filename}"`);
+    feedNames.add(feed.filename);
     if (!feed.url && (!Array.isArray(feed.keywords) || feed.keywords.length === 0)) {
       throw new Error(`feed "${feed.filename}" needs either "keywords" or "url"`);
     }
   }
-  const names = new Set([...seen, ...(bundles || []).map((b) => b.filename)]);
+  const bundleNames = new Set();
   for (const bundle of bundles || []) {
-    for (const src of bundle.sources || []) {
-      if (!seen.has(src)) throw new Error(`bundle "${bundle.filename}" unknown source "${src}"`);
+    if (!bundle.filename) throw new Error('bundle missing "filename"');
+    if (bundleNames.has(bundle.filename)) {
+      throw new Error(`duplicate bundle filename "${bundle.filename}"`);
     }
-    if (names.has(bundle.filename) && seen.has(bundle.filename)) {
+    if (feedNames.has(bundle.filename)) {
       throw new Error(`bundle filename "${bundle.filename}" collides with feed filename`);
     }
+    bundleNames.add(bundle.filename);
+    for (const src of bundle.sources || []) {
+      if (!feedNames.has(src)) throw new Error(`bundle "${bundle.filename}" unknown source "${src}"`);
+    }
   }
+  const names = new Set([...feedNames, ...bundleNames]);
+  const slugs = new Set();
   for (const cat of categories || []) {
     if (!cat.slug || !cat.label) throw new Error('category needs "label" and "slug"');
+    if (slugs.has(cat.slug)) throw new Error(`duplicate category slug "${cat.slug}"`);
+    slugs.add(cat.slug);
     for (const f of cat.filenames || []) {
       if (!names.has(f)) throw new Error(`category "${cat.slug}" unknown feed "${f}"`);
     }
@@ -353,12 +364,14 @@ function escapeText(unsafe) {
   );
 }
 
-/** Short human date, e.g. "Sep 13". Empty string for missing dates. */
-function shortDate(dateString) {
-  const date = new Date(dateString);
-  return Number.isNaN(date.getTime())
-    ? ''
-    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+/**
+ * Allows only http(s) links into href attributes. Feed content is not ours:
+ * without this, a source returning "javascript:..." would become a clickable
+ * script link on the generated pages.
+ */
+function safeLink(url) {
+  const value = String(url || '').trim();
+  return /^https?:\/\//i.test(value) ? value : '#';
 }
 
 /** Relative age for index rows, e.g. "2h ago", "5d ago". Empty when dateless. */
@@ -445,7 +458,7 @@ function renderFeedCard(result, big) {
       const meta = [publisher, relativeTime(pub)].filter(Boolean).join(' | ');
       return `
           <li>
-            <a class="headline" href="${escapeText(item.link)}">${escapeText(displayTitle(item))}</a>
+            <a class="headline" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
             ${meta ? `<span class="meta">${escapeText(meta)}</span>` : ''}
           </li>`;
     })
@@ -469,10 +482,10 @@ function renderCategory(cat, results, totalItems) {
   if (nonEmpty.length === 0) return '';
   const cards = nonEmpty.map((r) => renderFeedCard(r, cat.full)).join('\n');
   const allLink = totalItems
-    ? `<a class="all-link" href="category-${cat.slug}.html">All ${totalItems} stories</a>`
+    ? `<a class="all-link" href="category-${escapeText(cat.slug)}.html">All ${totalItems} stories</a>`
     : '';
   return `
-      <section class="category" id="cat-${cat.slug}" data-cat="${cat.slug}" style="--cat:${cat.accent}">
+      <section class="category" id="cat-${escapeText(cat.slug)}" data-cat="${escapeText(cat.slug)}" style="--cat:${escapeText(cat.accent)}">
         <div class="cat-head">
           <h2>${escapeText(cat.label)}</h2>
           ${allLink}
@@ -488,7 +501,7 @@ function renderTabs(cats) {
   const tabs = [{ slug: 'all', label: 'All' }]
     .concat(cats.map((c) => ({ slug: c.slug, label: c.label })));
   const links = tabs
-    .map((t) => `<a href="#${t.slug === 'all' ? 'top' : `cat-${t.slug}`}" data-tab="${t.slug}">${escapeText(t.label)}</a>`)
+    .map((t) => `<a href="#${t.slug === 'all' ? 'top' : `cat-${escapeText(t.slug)}`}" data-tab="${escapeText(t.slug)}">${escapeText(t.label)}</a>`)
     .join('\n          ');
   return `
       <nav class="tabs">
@@ -499,23 +512,21 @@ function renderTabs(cats) {
 /** Top stories for the lead strip: only fresh items qualify. A topic with
  * nothing fresh sits out instead of filling with stale items. At most
  * HERO_AREA_CAP slots per area, so no busy topic sweeps the strip.
- * Covers all 32 feeds: breaking bundles plus the feeds that sit in no bundle. */
+ * Every feed is a candidate, so a new feed needs no change here. */
 const HERO_MAX_ITEMS = 10;
 const HERO_FRESH_HOURS = 1;
 const HERO_AREA_CAP = 2;
-const HERO_AREA_OF = {
-  'rourkela-breaking': 'rourkela',
-  'odisha-breaking': 'odisha',
-  'ai-breaking': 'ai',
-  'webdev-breaking': 'webdev',
-  'jobs-breaking': 'jobs',
-  'oshb': 'odisha',
-  'bhubaneswar-crime': 'odisha',
-  'bengaluru-power': 'india-world',
-  'india-breaking': 'india-world',
-  'world-breaking': 'india-world',
-};
-function buildHero(results, byFilename) {
+
+/**
+ * Topic area for the hero cap: the first segment of the filename, so
+ * "rourkela-breaking" and "rourkela-crime" share one area, and any new
+ * feed is covered without a hardcoded list.
+ */
+function heroArea(filename) {
+  return String(filename || 'more').split('-')[0] || 'more';
+}
+
+function buildHero(results) {
   // Source topic per item: bundle items are the same objects as their base
   // feed items, so the first feed holding an item names its topic.
   const sourceOf = new Map();
@@ -525,21 +536,11 @@ function buildHero(results, byFilename) {
       if (!sourceOf.has(it)) sourceOf.set(it, title || '');
     }
   }
-  const bundleNames = ['rourkela-breaking', 'odisha-breaking', 'ai-breaking', 'webdev-breaking', 'jobs-breaking'];
-  const orphanNames = ['oshb', 'bengaluru-power', 'bhubaneswar-crime', 'india-breaking', 'world-breaking'];
-  const perSource = [];
-  for (const name of bundleNames) {
-    const r = byFilename[name];
-    if (r) perSource.push({ area: HERO_AREA_OF[name], items: r.items.slice(0, 3) });
-  }
-  for (const name of orphanNames) {
-    const r = byFilename[name];
-    if (r) perSource.push({ area: HERO_AREA_OF[name], items: r.items.slice(0, 3) });
-  }
   const cutoff = Date.now() - HERO_FRESH_HOURS * 60 * 60 * 1000;
   const candidates = [];
-  for (const s of perSource) {
-    for (const item of s.items) candidates.push({ area: s.area, item });
+  for (const r of results || []) {
+    const area = heroArea(r.feed && r.feed.filename);
+    for (const item of (r.items || []).slice(0, 3)) candidates.push({ area, item });
   }
   candidates.sort((a, b) => dateValue(b.item) - dateValue(a.item));
   const seen = [];
@@ -635,7 +636,7 @@ function buildArchiveHtml(cat, items) {
       const meta = [publisher, relativeTime(pub)].filter(Boolean).join(' | ');
       return `
           <li>
-            <a class="headline" href="${escapeText(item.link)}">${escapeText(displayTitle(item))}</a>
+            <a class="headline" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
             ${meta ? `<span class="meta">${escapeText(meta)}</span>` : ''}
           </li>`;
     })
@@ -683,7 +684,7 @@ ${LOCAL_TIME_SCRIPT}
       const meta = [publisher, w.source, relativeTime(pub)].filter(Boolean).join(' | ');
       return `
           <li>
-            <a class="hero-headline" href="${escapeText(item.link)}">${escapeText(displayTitle(item))}</a>
+            <a class="hero-headline" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
             ${meta ? `<span class="meta">${escapeText(meta)}</span>` : ''}
           </li>`;
     })
@@ -847,7 +848,7 @@ function buildPages(results, categories) {
   const shownCats = [];
   const archives = [];
   for (const cat of cats) {
-    const catResults = cat.filenames.map((f) => byFilename[f]).filter(Boolean);
+    const catResults = (cat.filenames || []).map((f) => byFilename[f]).filter(Boolean);
     if (catResults.length > 0) {
       const items = buildCategoryItems(cat, byFilename);
       archives.push({ filename: `category-${cat.slug}.html`, html: buildArchiveHtml(cat, items) });
@@ -859,7 +860,7 @@ function buildPages(results, categories) {
     }
   }
   // Safety net: any feed not listed above still appears.
-  const known = new Set(cats.flatMap((c) => c.filenames));
+  const known = new Set(cats.flatMap((c) => c.filenames || []));
   const leftovers = results.filter((r) => !known.has(r.feed.filename));
   if (leftovers.length > 0) {
     const more = { label: 'More', slug: 'more', accent: '#607d8b', full: false, filenames: leftovers.map((r) => r.feed.filename) };
@@ -873,7 +874,7 @@ function buildPages(results, categories) {
   }
 
   const updated = updatedTime();
-  const hero = renderHero(buildHero(results, byFilename));
+  const hero = renderHero(buildHero(results));
   const tabs = renderTabs(shownCats);
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -1174,8 +1175,10 @@ async function main() {
   console.log(`\nDone: ${totalIn} items -> ${totalOut} unique. Output in public/`);
 
   // HTTP keep-alive sockets keep the event loop alive after the work is
-  // done, so the process would hang here without an explicit exit.
-  process.exit(0);
+  // done, so the process would hang here without an explicit exit. Exit from
+  // the write callback so buffered output is flushed first - process.exit
+  // alone can truncate piped output on Windows.
+  process.stdout.write('', () => process.exit(0));
 }
 
 // Only run the pipeline when executed directly (node dedup.js / npm start).
@@ -1195,7 +1198,6 @@ module.exports = {
   filterByAge,
   filterByTitle,
   escapeText,
-  shortDate,
   relativeTime,
   publisherOf,
   displayTitle,
