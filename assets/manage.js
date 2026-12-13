@@ -14,8 +14,10 @@
 import {
   NEW_SECTION,
   EMPTY_ARCHIVE,
+  applyBundle,
   applyEntry,
   applySection,
+  archiveBundle,
   archiveFeed,
   archiveTopic,
   buildEntry,
@@ -23,14 +25,17 @@ import {
   decodeBase64,
   encodeBase64,
   moveFeedToSection,
+  removeArchivedBundle,
   removeArchivedFeed,
   removeArchivedTopic,
+  removeBundle,
   removeFeed,
   removeSection,
   sectionInfo,
   serialize,
   splitList,
   tabLabels,
+  updateBundle,
   updateEntry,
   updateSection,
 } from './manage-core.js';
@@ -214,6 +219,16 @@ const fillPickers = (keepSection) => {
   for (const bundle of state.config.bundles ?? []) {
     bun.append(el('option', { value: bundle.filename, text: bundle.title }));
   }
+
+  const bsec = $('bundleSection');
+  const bprev = bsec.value;
+  bsec.replaceChildren(el('option', { value: '', text: 'None - shows under More' }));
+  for (const cat of cats) {
+    bsec.append(el('option', { value: cat.slug, text: cat.label }));
+  }
+  if (bprev && [...bsec.options].some((option) => option.value === bprev)) {
+    bsec.value = bprev;
+  }
   syncSection();
   renderSectionHint();
 };
@@ -248,32 +263,44 @@ const selectRow = (kind, id) => {
   renderList();
 };
 
-/** The topic tree: sections from feeds.json, feeds under each, searchable. */
+/** The topic tree: sections, feeds and bundles, searchable. */
 const renderList = () => {
   const box = $('feedRows');
   box.replaceChildren();
   const query = ($('feedSearch').value || '').trim().toLowerCase();
   const allFeeds = state.config?.feeds ?? [];
+  const allBundles = state.config?.bundles ?? [];
   const cats = state.config?.categories ?? [];
+  const matches = (entry) =>
+    !query || `${entry.title || ''} ${entry.filename}`.toLowerCase().includes(query);
   const groups = cats.map((cat) => ({
     cat,
     feeds: allFeeds.filter((feed) => (cat.filenames || []).includes(feed.filename)),
+    bundles: allBundles.filter((bundle) => (cat.filenames || []).includes(bundle.filename)),
   }));
   const known = new Set(cats.flatMap((cat) => cat.filenames || []));
   const leftovers = allFeeds.filter((feed) => !known.has(feed.filename));
-  if (leftovers.length) {
+  const leftoverBundles = allBundles.filter((bundle) => !known.has(bundle.filename));
+  if (leftovers.length || leftoverBundles.length) {
     groups.push({
-      cat: { label: 'More', slug: '', filenames: leftovers.map((feed) => feed.filename) },
+      cat: {
+        label: 'More',
+        slug: '',
+        filenames: [
+          ...leftovers.map((feed) => feed.filename),
+          ...leftoverBundles.map((bundle) => bundle.filename),
+        ],
+      },
       feeds: leftovers,
+      bundles: leftoverBundles,
     });
   }
 
   for (const group of groups) {
-    const feeds = group.feeds.filter(
-      (feed) => !query || `${feed.title || ''} ${feed.filename}`.toLowerCase().includes(query)
-    );
+    const feeds = group.feeds.filter(matches);
+    const bundles = group.bundles.filter(matches);
     const label = `${group.cat.label} (${(group.cat.filenames || []).length})`;
-    if (query && !feeds.length && !label.toLowerCase().includes(query)) continue;
+    if (query && !feeds.length && !bundles.length && !label.toLowerCase().includes(query)) continue;
     if (group.cat.slug) {
       box.append(
         el('button', {
@@ -305,16 +332,31 @@ const renderList = () => {
         )
       );
     }
+    for (const bundle of bundles) {
+      box.append(
+        el('button', {
+          type: 'button',
+          class: `tree-item${isSelected('bundle', bundle.filename) ? ' active' : ''}`,
+          'aria-current': isSelected('bundle', bundle.filename) ? 'true' : 'false',
+          onclick: () => selectRow('bundle', bundle.filename),
+        },
+          el('span', { class: 'tree-title', dir: 'auto', text: bundle.title || bundle.filename }),
+          el('span', { class: 'tree-meta', text: bundle.filename }),
+          el('span', { class: 'pill', text: 'bundle' })
+        )
+      );
+    }
   }
 
-  // The kept copy of removed topics and feeds (archive.json).
+  // The kept copy of removed topics, feeds and bundles (archive.json).
   const archive = state.archive ?? EMPTY_ARCHIVE;
   const archivedTopics = archive.topics ?? [];
   const archivedFeeds = archive.feeds ?? [];
-  if (archivedTopics.length || archivedFeeds.length) {
+  const archivedBundles = archive.bundles ?? [];
+  if (archivedTopics.length || archivedFeeds.length || archivedBundles.length) {
     box.append(
       el('div', { class: 'tree-group' },
-        el('span', { text: `Archive (${archivedTopics.length + archivedFeeds.length})` }),
+        el('span', { text: `Archive (${archivedTopics.length + archivedFeeds.length + archivedBundles.length})` }),
         el('span', { class: 'pill', text: 'kept' })
       )
     );
@@ -333,6 +375,15 @@ const renderList = () => {
           el('span', { class: 'tree-title', text: item.entry?.title || item.entry?.filename || 'feed' }),
           el('span', { class: 'tree-meta', text: `${item.section || 'no topic'} - ${item.entry?.filename || ''}` }),
           el('button', { type: 'button', class: 'pill restore', text: 'Restore', onclick: () => restoreFeed(index) })
+        )
+      );
+    });
+    archivedBundles.forEach((item, index) => {
+      box.append(
+        el('div', { class: 'tree-item archived' },
+          el('span', { class: 'tree-title', text: item.entry?.title || item.entry?.filename || 'bundle' }),
+          el('span', { class: 'tree-meta', text: `${item.section || 'no topic'} - ${item.entry?.filename || ''}` }),
+          el('button', { type: 'button', class: 'pill restore', text: 'Restore', onclick: () => restoreBundle(index) })
         )
       );
     });
@@ -364,6 +415,15 @@ const sectionValues = () => ({
   hidden: $('sectionHidden').value === 'yes',
 });
 
+/** The current bundle form values. */
+const bundleValues = () => ({
+  title: $('bundleTitle').value,
+  description: $('bundleDescription').value,
+  maxItems: $('bundleMaxItems').value,
+  section: $('bundleSection').value,
+  sources: [...$('bundleSources').querySelectorAll('input:checked')].map((input) => input.value),
+});
+
 /** Applies the current form to a copy of the config. */
 const applyForm = () =>
   applyEntry(
@@ -385,7 +445,11 @@ $('preview').addEventListener('click', () => {
   hide($('saveMsg'));
   try {
     let cfg;
-    if (state.mode === 'section') {
+    if (state.mode === 'bundle') {
+      cfg = state.editId
+        ? updateBundle(state.config, state.editId, bundleValues())
+        : applyBundle(state.config, bundleValues());
+    } else if (state.mode === 'section') {
       cfg = state.editId
         ? updateSection(state.config, state.editId, sectionValues())
         : applySection(state.config, sectionValues());
@@ -527,7 +591,19 @@ $('save').addEventListener('click', async () => {
   let note;
   let cfg;
   try {
-    if (mode === 'section') {
+    if (mode === 'bundle') {
+      if (editId) {
+        cfg = updateBundle(state.config, editId, bundleValues());
+        const bundle = cfg.bundles.find((b) => b.filename === editId);
+        commit = `Edit bundle: ${bundle.title}`;
+        note = `Updated bundle "${bundle.title}"`;
+      } else {
+        cfg = applyBundle(state.config, bundleValues());
+        const bundle = cfg.bundles[cfg.bundles.length - 1];
+        commit = `Add bundle: ${bundle.title}`;
+        note = `Created bundle "${bundle.title}"`;
+      }
+    } else if (mode === 'section') {
       if (editId) {
         cfg = updateSection(state.config, editId, sectionValues());
         const section = cfg.categories.find((cat) => cat.slug === editId);
@@ -636,6 +712,21 @@ $('removeBtn').addEventListener('click', async () => {
     commit = `Remove section: ${cat.label}`;
     note = `Removed topic "${cat.label}" (${count} feeds left in the feed list)`;
     what = 'topic';
+  } else if (selected.kind === 'bundle') {
+    const bundle = (state.config.bundles ?? []).find((b) => b.filename === selected.id);
+    if (!bundle) return;
+    if (!window.confirm(
+      `Remove bundle "${bundle.title}"? Its source feeds are NOT deleted, and the bundle ` +
+      'is kept in archive.json for restoring later. You can still review the pull request before merging.'
+    )) return;
+    removedLabel = bundle.title;
+    const sectionSlug = (before.categories ?? [])
+      .find((cat) => (cat.filenames || []).includes(bundle.filename))?.slug || '';
+    archive = archiveBundle(state.archive, bundle, sectionSlug);
+    cfg = removeBundle(state.config, selected.id);
+    commit = `Remove bundle: ${bundle.title}`;
+    note = `Removed bundle "${bundle.title}"`;
+    what = 'bundle';
   } else {
     const name = selected.id;
     if (!window.confirm(
@@ -652,8 +743,7 @@ $('removeBtn').addEventListener('click', async () => {
     note = `Removed feed "${name}"`;
     what = 'feed';
   }
-  if ((selected.kind === 'section' && state.mode === 'section' && state.editId === selected.id)
-    || (selected.kind === 'feed' && state.mode === 'feed' && state.editId === selected.id)) {
+  if (state.mode === selected.kind && state.editId === selected.id) {
     setEditMode(null);
   }
   $('removeBtn').disabled = true;
@@ -785,6 +875,42 @@ const restoreTopic = async (index) => {
   }
 };
 
+/** Puts one archived bundle back and out of archive.json. */
+const restoreBundle = async (index) => {
+  const item = (state.archive?.bundles ?? [])[index];
+  if (!item) return;
+  const entry = item.entry;
+  if ((state.config.bundles ?? []).some((b) => b.filename === entry.filename)) {
+    show($('removeMsg'), `A bundle "${entry.filename}" already exists - remove it first.`, 'err');
+    return;
+  }
+  const cfg = structuredClone(state.config);
+  cfg.bundles ??= [];
+  cfg.bundles.push(structuredClone(entry));
+  if (item.section && (cfg.categories ?? []).some((cat) => cat.slug === item.section)) {
+    const target = cfg.categories.find((cat) => cat.slug === item.section);
+    target.filenames ??= [];
+    if (!target.filenames.includes(entry.filename)) target.filenames.push(entry.filename);
+  }
+  const archive = removeArchivedBundle(state.archive, index);
+  state.lastRemoved = null;
+  $('undoRemove').style.display = 'none';
+  try {
+    await pushChange(
+      cfg,
+      `Restore bundle: ${entry.title || entry.filename}`,
+      `Restore bundle: ${entry.title || entry.filename}`,
+      `Restored bundle "${entry.title || entry.filename}"`,
+      archive
+    );
+    show($('removeMsg'), 'Bundle restored in the pull request.', 'ok');
+    fillPickers();
+    renderList();
+  } catch (err) {
+    show($('removeMsg'), `Failed to restore: ${err.message}`, 'err');
+  }
+};
+
 // ---------------------------------------------------------------------------
 // Reset
 // ---------------------------------------------------------------------------
@@ -838,6 +964,7 @@ const setEditMode = (feed) => {
   state.editId = feed ? feed.filename : null;
   $('feedFields').style.display = '';
   $('sectionFields').style.display = 'none';
+  $('bundleFields').style.display = 'none';
   $('title').readOnly = !!feed;
   // The section picker stays active when editing: changing it moves the feed.
   $('section').disabled = false;
@@ -876,6 +1003,7 @@ const setSectionMode = (section) => {
   state.editId = section ? section.slug : null;
   $('feedFields').style.display = 'none';
   $('sectionFields').style.display = '';
+  $('bundleFields').style.display = 'none';
   $('editHint').style.display = '';
   $('editHint').textContent = section
     ? 'Editing an existing topic. Its id stays the same so archive links keep working.'
@@ -890,6 +1018,43 @@ const setSectionMode = (section) => {
   $('save').textContent = section
     ? 'Save topic changes'
     : state.prUrl ? 'Add topic to pull request' : 'Create topic pull request';
+};
+
+/** Lists every feed as a checkbox for the bundle's source picker. */
+const renderBundleSources = (selected) => {
+  const box = $('bundleSources');
+  box.replaceChildren();
+  for (const feed of state.config.feeds ?? []) {
+    const input = el('input', { type: 'checkbox', value: feed.filename });
+    input.checked = selected.has(feed.filename);
+    box.append(el('label', {}, input, el('span', { dir: 'auto', text: feed.title || feed.filename })));
+  }
+};
+
+/** Shows the bundle form, optionally editing an existing bundle. */
+const setBundleMode = (bundle) => {
+  state.mode = 'bundle';
+  state.editId = bundle ? bundle.filename : null;
+  $('feedFields').style.display = 'none';
+  $('sectionFields').style.display = 'none';
+  $('bundleFields').style.display = '';
+  $('editHint').style.display = '';
+  $('editHint').textContent = bundle
+    ? 'Editing an existing bundle. Its id stays the same; sources and layout can change.'
+    : 'A bundle merges feeds into one RSS file, rebuilt on every run.';
+  $('cancelEdit').style.display = '';
+  $('editorHeading').textContent = bundle ? 'Edit a bundle' : 'Add a bundle';
+  $('bundleTitle').value = bundle ? bundle.title : '';
+  $('bundleDescription').value = bundle ? (bundle.description || '') : '';
+  $('bundleMaxItems').value = bundle?.maxItems ? String(bundle.maxItems) : '100';
+  const cat = (state.config.categories ?? []).find(
+    (c) => (c.filenames || []).includes(bundle?.filename)
+  );
+  $('bundleSection').value = cat ? cat.slug : '';
+  renderBundleSources(new Set(bundle ? bundle.sources || [] : []));
+  $('save').textContent = bundle
+    ? 'Save bundle changes'
+    : state.prUrl ? 'Add bundle to pull request' : 'Create bundle pull request';
 };
 
 // A tab with this many feeds is a sign the topic should be split.
@@ -968,6 +1133,11 @@ $('addTopicBtn').addEventListener('click', () => {
   $('editorCard').style.display = '';
   $('sectionLabel').focus();
 });
+$('addBundleBtn').addEventListener('click', () => {
+  setBundleMode(null);
+  $('editorCard').style.display = '';
+  $('bundleTitle').focus();
+});
 $('editBtn').addEventListener('click', () => {
   const selected = state.selected;
   if (!selected) return;
@@ -975,6 +1145,10 @@ $('editBtn').addEventListener('click', () => {
     const section = (state.config?.categories ?? []).find((c) => c.slug === selected.id);
     if (!section) return;
     setSectionMode(section);
+  } else if (selected.kind === 'bundle') {
+    const bundle = (state.config?.bundles ?? []).find((b) => b.filename === selected.id);
+    if (!bundle) return;
+    setBundleMode(bundle);
   } else {
     const feed = (state.config?.feeds ?? []).find((f) => f.filename === selected.id);
     if (!feed) return;

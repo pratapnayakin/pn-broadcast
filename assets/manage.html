@@ -43,6 +43,7 @@
         <input type="search" id="feedSearch" placeholder="Search feeds..." aria-label="Search feeds">
         <button class="primary block" id="addFeedBtn">+ Add feed</button>
         <button class="block" id="addTopicBtn">+ Add topic</button>
+        <button class="block" id="addBundleBtn">+ Add bundle</button>
         <div class="tree" id="feedRows" role="group" aria-label="Feeds"></div>
         <div class="actions">
           <button id="editBtn" disabled>Edit selected</button>
@@ -147,6 +148,25 @@
             <option value="yes">Hidden - kept in the config, not on the site</option>
           </select>
           <p class="hint">Hidden keeps the topic and its feeds in feeds.json but removes its tab and archive page from the site.</p>
+        </div>
+        <div id="bundleFields" style="display:none">
+          <label for="bundleTitle">Bundle title</label>
+          <input type="text" id="bundleTitle" placeholder="Jobs Breaking">
+          <label for="bundleDescription">Description</label>
+          <input type="text" id="bundleDescription" placeholder="Every job posting, merged from the job feeds">
+          <div class="row">
+            <div>
+              <label for="bundleMaxItems">Max items</label>
+              <input type="number" id="bundleMaxItems" value="100" min="1">
+            </div>
+            <div>
+              <label for="bundleSection">Section on the site</label>
+              <select id="bundleSection"></select>
+            </div>
+          </div>
+          <label>Source feeds</label>
+          <div class="source-list" id="bundleSources"></div>
+          <p class="hint">The bundle merges these feeds into one RSS file, rebuilt on every run.</p>
         </div>
         <div class="actions">
           <button class="primary" id="save">Create pull request</button>

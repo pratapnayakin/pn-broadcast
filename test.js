@@ -50,10 +50,15 @@ const {
   applySection,
   removeSection,
   moveFeedToSection,
+  applyBundle,
+  updateBundle,
+  removeBundle,
   archiveFeed,
   archiveTopic,
+  archiveBundle,
   removeArchivedFeed,
   removeArchivedTopic,
+  removeArchivedBundle,
   sectionInfo,
   tabLabels,
   applyEntry,
@@ -1069,6 +1074,76 @@ const {
     removed.categories
   );
   assert(pages.html.includes('More'), 'feeds of a removed topic fall into the More section');
+}
+
+// --- manage-core: bundle editing -----------------------------------------
+// Bundles merge feeds into one RSS file. They can be created, updated,
+// moved between sections, and removed without touching their sources.
+{
+  const config = {
+    feeds: [
+      { filename: 'a', title: 'Alpha', keywords: ['x'] },
+      { filename: 'b', title: 'Beta', keywords: ['y'] },
+      { filename: 'alpha', title: 'Alpha Feed', keywords: ['z'] },
+    ],
+    categories: [
+      { label: 'One', slug: 'one', filenames: ['a'] },
+      { label: 'Two', slug: 'two', filenames: [] },
+    ],
+    bundles: [],
+  };
+  const added = applyBundle(config, {
+    title: 'Everything', description: 'All', maxItems: '50', section: 'one', sources: ['a', 'b'],
+  });
+  const bundle = added.bundles[0];
+  assert.strictEqual(bundle.filename, 'everything', 'the bundle id comes from its title');
+  assert.deepStrictEqual(bundle.sources, ['a', 'b'], 'sources are kept');
+  assert.strictEqual(bundle.maxItems, 50, 'max items is a number');
+  assert(added.categories[0].filenames.includes('everything'), 'the bundle lands in its section');
+  assert.strictEqual(config.bundles.length, 0, 'the original config is not mutated');
+
+  const moved = updateBundle(added, 'everything', {
+    title: 'Everything', description: 'All', maxItems: '', section: 'two', sources: ['a'],
+  });
+  assert.strictEqual(moved.bundles[0].filename, 'everything', 'the bundle id stays');
+  assert(!moved.categories[0].filenames.includes('everything'), 'the bundle leaves the old section');
+  assert(moved.categories[1].filenames.includes('everything'), 'the bundle joins the new section');
+  assert.strictEqual(moved.bundles[0].maxItems, undefined, 'a cleared max items is removed');
+  assert.deepStrictEqual(moved.bundles[0].sources, ['a'], 'sources are updated');
+
+  const removed = removeBundle(moved, 'everything');
+  assert.strictEqual(removed.bundles.length, 0, 'the bundle is removed');
+  assert(
+    !removed.categories.some((cat) => cat.filenames.includes('everything')),
+    'every section reference is removed'
+  );
+  assert.strictEqual(removed.feeds.length, 3, 'the source feeds stay');
+  assert.doesNotThrow(
+    () => validateConfig(removed.feeds, removed.bundles, removed.categories),
+    'the config still validates'
+  );
+
+  assert.throws(
+    () => applyBundle(config, { title: 'X', sources: [] }),
+    /at least one source/,
+    'a bundle needs a source'
+  );
+  assert.throws(
+    () => applyBundle(config, { title: '  ', sources: ['a'] }),
+    /title is required/,
+    'a bundle needs a title'
+  );
+  assert.throws(
+    () => applyBundle(config, { title: 'Alpha', sources: ['a'] }),
+    /already exists/,
+    'a bundle cannot collide with a feed id'
+  );
+
+  const archive = archiveBundle(EMPTY_ARCHIVE, bundle, 'one');
+  assert.strictEqual(archive.bundles.length, 1, 'a removed bundle is archived whole');
+  assert.deepStrictEqual(archive.bundles[0].entry, bundle, 'the whole bundle is kept');
+  assert.strictEqual(archive.bundles[0].section, 'one', 'its section is kept');
+  assert.strictEqual(removeArchivedBundle(archive, 0).bundles.length, 0, 'a restored bundle leaves the archive');
 }
 
 // --- manage-core: archive ------------------------------------------------

@@ -172,6 +172,8 @@ button.block { width: 100%; margin: 0.6rem 0; }
 .pill.on { border-color: var(--ok); color: var(--ok); }
 .pill.restore { cursor: pointer; color: var(--accent-ink); border-color: var(--accent); }
 .tree-item.archived { cursor: default; }
+.source-list { max-height: 16rem; overflow: auto; border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.6rem; }
+.source-list label { display: flex; align-items: center; gap: 0.5rem; font-weight: normal; margin: 0.25rem 0; }
 .tab-preview { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.35rem; }
 .tab-pill { font-size: 0.75rem; font-weight: 600; padding: 0.15rem 0.5rem; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); }
 button, .tree-item, summary { touch-action: manipulation; }

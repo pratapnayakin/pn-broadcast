@@ -120,7 +120,7 @@ how feeds are added without editing JSON.
 | `assets/site.js` | Shared browser script (local build time). Copied to `public/site.js`. |
 | `assets/index.js` | Index-page script: tabs, sub-topic filter, collapsible sections, manage drawer. Copied to `public/index.js`. |
 | `assets/manage.js` | The manage page browser code: DOM wiring and the GitHub API calls. Copied to `public/manage.js`. |
-| `assets/manage-core.js` | The manage page's pure logic (build a feed entry, apply it to a config, write it back). Unit tested by `test.js`. |
+| `assets/manage-core.js` | The manage page's pure logic (build feed, topic and bundle entries, apply them to a config, write it back). Unit tested by `test.js`. |
 | `assets/package.json` | Marks `assets/` as ES modules for Node, so `test.js` can `require()` the core module. Not published. |
 | `dedup.js` | The whole engine: fetch, dedupe, write XML + HTML. ~1200 lines, commented. |
 | `.github/workflows/update.yml` | The automation: runs the script and deploys to Pages. |
@@ -380,10 +380,15 @@ move to the "More" section until you place them in another topic. A removal can
 be undone with **Undo last remove** - it pushes the inverse change onto the same
 pull request.
 
-Removed topics and feeds are also kept whole in `archive.json` and listed under
-**Archive** at the bottom of the tree, each with a **Restore** button. Restoring
-puts the entry back and removes it from the archive, in the same pull request.
-Feeds in the archive are never fetched.
+**To add or edit a bundle:** press **+ Add bundle**, or select one in the tree
+(the `bundle` pill) and press **Edit selected**. Choose its source feeds, the
+section it appears in, and its max items. Removing a bundle keeps its source
+feeds.
+
+Removed topics, feeds and bundles are also kept whole in `archive.json` and
+listed under **Archive** at the bottom of the tree, each with a **Restore**
+button. Restoring puts the entry back and removes it from the archive, in the
+same pull request. Entries in the archive are never fetched.
 
 **To change several feeds at once:** every edit joins the same pull request.
 Press **Start a new pull request** when you want a fresh one.

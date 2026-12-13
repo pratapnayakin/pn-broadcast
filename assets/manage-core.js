@@ -184,13 +184,21 @@ export const updateSection = (config, slug, fields) => {
  * whole entry, so a restore is lossless) in a tracked file the engine never
  * reads - nothing in it is fetched.
  */
-export const EMPTY_ARCHIVE = { topics: [], feeds: [] };
+export const EMPTY_ARCHIVE = { topics: [], feeds: [], bundles: [] };
 
 /** Adds a removed feed and the section it lived in to a copy of the archive. */
 export const archiveFeed = (archive, entry, sectionSlug) => {
   const next = structuredClone(archive ?? EMPTY_ARCHIVE);
   next.feeds ??= [];
   next.feeds.push({ section: sectionSlug || '', entry: structuredClone(entry) });
+  return next;
+};
+
+/** Adds a removed bundle and the section it lived in to a copy of the archive. */
+export const archiveBundle = (archive, entry, sectionSlug) => {
+  const next = structuredClone(archive ?? EMPTY_ARCHIVE);
+  next.bundles ??= [];
+  next.bundles.push({ section: sectionSlug || '', entry: structuredClone(entry) });
   return next;
 };
 
@@ -213,6 +221,13 @@ export const removeArchivedTopic = (archive, index) => {
 export const removeArchivedFeed = (archive, index) => {
   const next = structuredClone(archive ?? EMPTY_ARCHIVE);
   next.feeds = (next.feeds ?? []).filter((_, i) => i !== index);
+  return next;
+};
+
+/** Drops one archived bundle by position (after restoring it). */
+export const removeArchivedBundle = (archive, index) => {
+  const next = structuredClone(archive ?? EMPTY_ARCHIVE);
+  next.bundles = (next.bundles ?? []).filter((_, i) => i !== index);
   return next;
 };
 
@@ -276,6 +291,77 @@ export const tabLabels = (config, pendingLabel) => {
     labels.push(pending);
   }
   return labels;
+};
+
+/** Builds a bundle from the form values. Its id comes from the title. */
+export const buildBundle = (fields) => {
+  const title = String(fields.title ?? '').trim();
+  if (!title) throw new Error('Bundle title is required.');
+  const sources = Array.isArray(fields.sources) ? fields.sources.filter(Boolean) : [];
+  if (!sources.length) throw new Error('Pick at least one source feed.');
+  const bundle = {
+    title,
+    description: String(fields.description ?? '').trim() || title,
+    sources,
+  };
+  const maxItems = parseInt(fields.maxItems, 10);
+  if (!Number.isNaN(maxItems) && maxItems > 0) bundle.maxItems = maxItems;
+  return bundle;
+};
+
+/** Places a bundle in one section, removing it from every other. */
+const placeBundle = (cfg, filename, slug) => {
+  for (const cat of cfg.categories ?? []) {
+    cat.filenames = (cat.filenames ?? []).filter((name) => name !== filename);
+  }
+  if (!slug) return;
+  const target = (cfg.categories ?? []).find((cat) => cat.slug === slug);
+  if (!target) throw new Error(`Section "${slug}" no longer exists. Reload the feeds.`);
+  target.filenames ??= [];
+  if (!target.filenames.includes(filename)) target.filenames.push(filename);
+};
+
+/** Adds a bundle to a copy of the config, placed in the chosen section. */
+export const applyBundle = (config, fields) => {
+  const cfg = structuredClone(config);
+  cfg.bundles ??= [];
+  const bundle = buildBundle(fields);
+  const filename = slugify(bundle.title);
+  if (!filename) throw new Error('That bundle title has no usable letters.');
+  if (cfg.bundles.some((b) => b.filename === filename)) {
+    throw new Error(`A bundle with id "${filename}" already exists.`);
+  }
+  if ((cfg.feeds ?? []).some((f) => f.filename === filename)) {
+    throw new Error(`A feed with id "${filename}" already exists.`);
+  }
+  cfg.bundles.push({ filename, ...bundle });
+  placeBundle(cfg, filename, fields.section);
+  return cfg;
+};
+
+/** Updates a bundle in place; its id stays, its section can move. */
+export const updateBundle = (config, filename, fields) => {
+  const cfg = structuredClone(config);
+  const index = (cfg.bundles ?? []).findIndex((b) => b.filename === filename);
+  if (index === -1) throw new Error(`Bundle "${filename}" no longer exists. Reload the feeds.`);
+  const existing = cfg.bundles[index];
+  const bundle = buildBundle(fields);
+  const next = { ...existing, ...bundle, filename: existing.filename };
+  // A cleared max-items field means "use the engine default", not a stale value.
+  if (!('maxItems' in bundle)) delete next.maxItems;
+  cfg.bundles[index] = next;
+  placeBundle(cfg, filename, fields.section);
+  return cfg;
+};
+
+/** Removes a bundle and every section reference to it. Source feeds stay. */
+export const removeBundle = (config, filename) => {
+  const cfg = structuredClone(config);
+  cfg.bundles = (cfg.bundles ?? []).filter((b) => b.filename !== filename);
+  for (const cat of cfg.categories ?? []) {
+    cat.filenames = (cat.filenames ?? []).filter((name) => name !== filename);
+  }
+  return cfg;
 };
 
 /**
