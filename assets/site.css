@@ -1,0 +1,517 @@
+:root {
+  /* Native controls and scrollbars follow the page's light/dark scheme. */
+  color-scheme: light dark;
+  --bg: #fafafa;
+  --fg: #1a1a1a;
+  /* Softer than the body text, stronger than the meta line. */
+  --fg-soft: #4b5563;
+  --muted: #6b7280;
+  --card: #ffffff;
+  --border: #e5e7eb;
+  --accent: #e86a17;
+  /* Text and filled buttons: #e86a17 on light fails WCAG AA (3.09). */
+  --accent-ink: #b1500a;
+  --accent-fill: #b1500a;
+  --accent-on: #ffffff;
+  --fail: #b3261e;
+  /* One elevation level for outer surfaces; nested groups stay flat. */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 16px rgba(0, 0, 0, 0.04);
+  /* Latin fonts first; the regional families after them catch non-Latin
+     glyphs. Fallback is per glyph, so English is unchanged. Nirmala UI covers
+     every Indic script on Windows; the Noto families cover Linux/Android;
+     macOS resolves its own Sangam fonts through the generic fallback. Arabic
+     is included for RTL languages such as Urdu. */
+  --font-regional: 'Nirmala UI', 'Noto Sans Devanagari', 'Noto Sans Bengali', 'Noto Sans Tamil', 'Noto Sans Telugu', 'Noto Sans Kannada', 'Noto Sans Malayalam', 'Noto Sans Gujarati', 'Noto Sans Gurmukhi', 'Noto Sans Oriya', 'Noto Sans Sinhala', 'Noto Naskh Arabic', Mangal, Vrinda, Latha, Gautami, Tunga, Kartika, Shruti, Raavi, Kalinga, Iskoola Pota, sans-serif;
+  --font-head: Georgia, 'Noto Serif Oriya', 'Noto Serif Devanagari', 'Noto Serif Bengali', 'Noto Serif Tamil', 'Nirmala UI', 'Oriya Sangam MN', Kalinga, 'Times New Roman', serif;
+  --font-body: system-ui, -apple-system, 'Segoe UI', var(--font-regional);
+  --font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101418;
+    --fg: #e7e9ec;
+    --fg-soft: #c3cad3;
+    --muted: #9aa3ad;
+    --card: #171c22;
+    --border: #262d35;
+    --accent-ink: #e86a17;
+    --accent-fill: #e86a17;
+    --accent-on: #101418;
+    --fail: #f2b8b5;
+  }
+}
+* { box-sizing: border-box; }
+/* iOS Safari inflates text in landscape without this. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scrollbar-gutter: stable; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+body {
+  margin: 0;
+  font-family: var(--font-body);
+  background: var(--bg);
+  color: var(--fg);
+  line-height: 1.5;
+}
+.wrap { max-width: 74rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
+.masthead { padding: 2rem 0 1.25rem; border-bottom: 1px solid var(--border); }
+.brand { font-family: var(--font-head); font-size: clamp(1.6rem, 2.5vw + 1rem, 1.9rem); font-weight: 700; margin: 0; letter-spacing: -0.01em; display: flex; align-items: center; gap: 0.55rem; }
+.brand-mark { flex: 0 0 auto; }
+.tagline { color: var(--muted); margin: 0.25rem 0 0; }
+.mast-row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; margin-top: 0.9rem; }
+.updated {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.3rem 0.65rem;
+}
+.live-dot { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: #2e7d32; flex: 0 0 auto; }
+/* Archive header belongs to its topic: accent edge and a faint tint. */
+.archive-head {
+  padding: 1rem 1rem 0.9rem;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--cat, var(--accent));
+  border-radius: 10px;
+  background: var(--card);
+  background: color-mix(in srgb, var(--cat) 6%, var(--card));
+  margin-bottom: 1.25rem;
+}
+.subscribe {
+  display: inline-block;
+  background: var(--accent-fill);
+  color: var(--accent-on);
+  text-decoration: none;
+  padding: 0.45rem 0.95rem;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+/* Darkens on light, lightens on dark: one rule, both themes. */
+.subscribe:hover { background: color-mix(in srgb, var(--accent-fill) 88%, var(--fg)); }
+.menu-btn:hover, .drawer-close:hover { background: var(--bg); }
+.cat-toggle:hover { text-decoration: underline; }
+.tabs {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--bg);
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+/* Glass only where it works: content scrolls under the sticky bar. */
+@supports ((backdrop-filter: blur(8px)) or (-webkit-backdrop-filter: blur(8px))) {
+  .tabs {
+    background: rgba(250, 250, 250, 0.82);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+  }
+  @media (prefers-color-scheme: dark) {
+    .tabs { background: rgba(16, 20, 24, 0.82); }
+  }
+}
+.tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+}
+/* Active pill uses the same topic-colour tint as an active sub-topic chip. */
+.tabs a:hover {
+  color: var(--fg);
+  background: var(--bg);
+  background: color-mix(in srgb, var(--fg) 6%, var(--card));
+}
+.tabs a.active {
+  color: var(--fg);
+  /* Fallback for browsers without color-mix (Safari < 16.2, Chrome < 111). */
+  background: var(--card);
+  background: color-mix(in srgb, var(--cat) 18%, var(--card));
+  border-color: var(--cat);
+}
+.tab-all { --cat: var(--muted); }
+.tab-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--cat); flex: 0 0 auto; }
+.subnav { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin: 0 0 0.9rem; }
+.subnav-label { flex: 0 0 auto; font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.subnav .chips { display: flex; gap: 0.4rem; overflow-x: auto; padding-bottom: 0.2rem; flex: 1 1 auto; min-width: 0; scroll-snap-type: x proximity; }
+.subnav .chip {
+  flex: 0 0 auto;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.25rem 0.6rem;
+  cursor: pointer;
+  touch-action: manipulation;
+  scroll-snap-align: start;
+}
+/* Active chip is the topic's colour, not the global accent. */
+.subnav .chip:hover {
+  color: var(--fg);
+  background: var(--bg);
+  background: color-mix(in srgb, var(--fg) 6%, var(--card));
+}
+.subnav .chip.active {
+  color: var(--fg);
+  /* Fallback for browsers without color-mix. */
+  background: var(--card);
+  background: color-mix(in srgb, var(--cat) 18%, var(--card));
+  border-color: var(--cat);
+}
+.chip-count { margin-left: 0.3rem; font-size: 0.68rem; color: var(--muted); }
+.subnav .chip.active .chip-count { color: inherit; }
+.subnav-select {
+  display: none;
+  width: 100%;
+  font: inherit;
+  font-size: 0.9rem;
+  padding: 0.45rem 0.6rem;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+@media (max-width: 640px) {
+  .subnav .chips { display: none; }
+  .subnav .subnav-label { display: none; }
+  .subnav-select { display: block; }
+}
+@media (pointer: coarse) {
+  .subnav .chip { min-height: 44px; }
+}
+.hero {
+  margin-top: 1.5rem;
+  padding: 0.9rem 1rem 0.4rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-1);
+}
+.hero-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.95rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin: 0 0 0.5rem;
+}
+.hero-label::before { content: ''; width: 5px; height: 1.05em; background: var(--accent); border-radius: 2px; }
+.hero-list { list-style: none; margin: 0; padding: 0; }
+.hero-list li { padding: 0.8rem 0; border-bottom: 1px solid var(--border); }
+.hero-list li:first-child { padding-top: 0.25rem; }
+.hero-list a.hero-headline {
+  font-family: var(--font-head);
+  font-size: clamp(1.1rem, 1.5vw + 0.8rem, 1.25rem);
+  /* Extra leading: Odia vowel signs sit above and below the baseline. */
+  line-height: 1.45;
+  color: var(--fg);
+  text-decoration: none;
+  display: block;
+  text-wrap: balance;
+}
+.hero-list a.hero-headline:hover { text-decoration: underline; }
+.category {
+  margin-top: 1.25rem;
+  padding: 0 1rem 1rem;
+  background: var(--card);
+  /* The topic owns its colour: tinted box, accent top edge. */
+  background: color-mix(in srgb, var(--cat) 6%, var(--card));
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--cat);
+  border-radius: 10px;
+  box-shadow: var(--shadow-1);
+}
+.category h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.1rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--fg);
+  margin: 0;
+}
+.category h2::before { content: ''; width: 5px; height: 1.1em; background: var(--cat); border-radius: 2px; }
+.cat-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+.cat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font: inherit;
+  color: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.chevron {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 0.15s ease;
+}
+.cat-toggle[aria-expanded="false"] .chevron { transform: rotate(-45deg); }
+.cat-body { margin-top: 0.75rem; }
+.cat-body[hidden] { display: none; }
+.empty-note { color: var(--muted); font-size: 0.85rem; margin: 0.5rem 0 0.25rem; }
+.feed-fail { color: var(--fail); font-size: 0.78rem; margin: 0.4rem 0 0; }
+.tabs-action {
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.35rem 0.7rem;
+  color: var(--muted);
+  background: transparent;
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+  touch-action: manipulation;
+  margin-left: auto;
+}
+.all-link { color: var(--accent-ink); font-size: 0.85rem; font-weight: 600; text-decoration: none; }
+.all-link:hover { text-decoration: underline; }
+.grid { display: grid; grid-template-columns: 1fr; gap: 1rem 1.25rem; margin-top: 0.75rem; }
+@media (min-width: 900px) {
+  /* auto-fit collapses unused tracks: one visible feed fills the row, two or
+     more share it, so the grid flexes with the sub-topic filter and viewport. */
+  .grid { grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); }
+}
+/* Feeds are nested groups inside the topic, not peers of it. The header is a
+   label row (small, uppercase, ruled off) so it never reads as a headline. */
+.feed {
+  /* Long pages: off-screen feed blocks skip layout and paint. The auto
+     keyword remembers each block's real size after its first render. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 14rem;
+  background: var(--bg);
+  border-left: 3px solid var(--border);
+  /* A hint of the topic colour keeps the block tied to its section. */
+  border-left-color: color-mix(in srgb, var(--cat) 55%, var(--border));
+  border-radius: 0 8px 8px 0;
+  padding: 0.65rem 0.8rem;
+}
+.feed-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.35rem;
+}
+.feed h3 {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+/* Three distinct text colours per feed: brand for the name, a strong soft
+   neutral for the description, and the lightest for the per-item meta. */
+.feed h3 a { color: var(--accent-ink); text-decoration: none; }
+.feed h3 a:hover { color: var(--fg); text-decoration: underline; }
+.feed-actions { display: inline-flex; align-items: center; gap: 0.4rem; }
+.feed .count { color: var(--muted); font-family: var(--font-mono); font-size: 0.7rem; font-weight: normal; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+.feed-sub {
+  font: inherit;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.1rem 0.45rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.feed-sub:hover { border-color: var(--accent); background: var(--card); }
+.feed .desc { color: var(--fg-soft); font-size: 0.76rem; margin: 0.35rem 0; }
+.feed ul { list-style: none; margin: 0; padding: 0; }
+.feed li { padding: 0.5rem 0; border-top: 1px solid var(--border); border-radius: 4px; }
+.feed li:first-child { border-top: 0; }
+/* Interaction state, not decoration: the row under the pointer lifts one
+   step and its headline underlines. */
+.feed li:hover {
+  background: var(--card);
+  background: color-mix(in srgb, var(--cat) 8%, var(--bg));
+}
+.feed li:hover a.headline { text-decoration: underline; }
+.archive li:hover {
+  background: var(--bg);
+  background: color-mix(in srgb, var(--fg) 5%, var(--card));
+}
+/* One headline style for feed cards and archive rows: sans for dense lists,
+   the serif is reserved for the hero. Longer leading is what makes them read
+   better at this size. */
+a.headline {
+  color: var(--fg);
+  text-decoration: none;
+  font-family: var(--font-body);
+  font-size: 0.95rem;
+  font-weight: 500;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+a.headline:hover { text-decoration: underline; }
+/* One meta style for hero, feed cards and archive rows. */
+.meta { display: block; color: var(--muted); font-size: 0.78rem; margin-top: 0.15rem; }
+.meta a { color: inherit; }
+.feed-extra[hidden] { display: none; }
+.feed-more {
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--accent-ink);
+  background: none;
+  border: 0;
+  padding: 0.3rem 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.feed-more:hover { text-decoration: underline; }
+@media (pointer: coarse) {
+  .feed-more { min-height: 44px; }
+}
+.archive {
+  margin-top: 1.5rem;
+  padding: 0.5rem 1rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-1);
+}
+.archive ul { list-style: none; margin: 0; padding: 0; }
+.archive li { padding: 0.6rem 0; border-bottom: 1px solid var(--border); }
+footer { margin-top: 3rem; color: var(--muted); font-size: 0.85rem; text-align: center; }
+footer a { color: var(--muted); }
+.mast-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }
+.menu-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.7rem;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--fg);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.drawer-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 40; }
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  width: min(30rem, 100%);
+  padding: 0.9rem 1rem;
+  background: var(--bg);
+  border-left: 1px solid var(--border);
+  transform: translateX(100%);
+  visibility: hidden;
+  /* No visibility transition: it must be visible the moment it opens,
+     or focus() on the close button is ignored. */
+  transition: transform 0.2s ease;
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.18);
+}
+.drawer.open { transform: none; visibility: visible; }
+.drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.drawer-head h2 { margin: 0; font-size: 1rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.drawer-close { font: inherit; font-size: 0.85rem; font-weight: 600; padding: 0.35rem 0.6rem; color: var(--fg); background: var(--card); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+.drawer-hint { margin: 0.4rem 0 0.75rem; color: var(--muted); font-size: 0.82rem; }
+.drawer-browse { margin: 0 0 0.75rem; }
+.drawer-browse summary { cursor: pointer; font-weight: 600; font-size: 0.85rem; color: var(--muted); }
+.drawer-tree { margin-top: 0.5rem; max-height: 40vh; overflow: auto; }
+.tree-topic { margin-top: 0.6rem; }
+.tree-link {
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--fg);
+  background: none;
+  border: 0;
+  padding: 0.15rem 0;
+  cursor: pointer;
+  text-align: left;
+}
+.tree-topic-link {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.tree-topic-link::before { content: ''; width: 4px; height: 1em; background: var(--cat, var(--muted)); border-radius: 2px; }
+.tree-topic ul { list-style: none; margin: 0.1rem 0 0 0.9rem; padding: 0; border-left: 1px solid var(--border); }
+.tree-topic li { padding-left: 0.5rem; }
+.tree-topic .tree-link:hover { text-decoration: underline; }
+.drawer-slot { flex: 1; min-height: 0; }
+.drawer-slot iframe { width: 100%; height: 100%; min-height: 60vh; min-height: 60dvh; border: 0; border-radius: 8px; background: var(--card); }
+@supports (backdrop-filter: blur(2px)) {
+  .drawer-backdrop { background: rgba(0, 0, 0, 0.25); backdrop-filter: blur(2px); }
+}
+.menu-btn, .drawer-close, .tabs a { touch-action: manipulation; }
+.drawer { overscroll-behavior: contain; }
+/* Touch screens: 44px targets (WCAG 2.2 target size is 24px minimum). */
+@media (pointer: coarse) {
+  .menu-btn, .drawer-close { min-height: 44px; }
+  .tabs a { display: inline-flex; align-items: center; min-height: 44px; }
+}
+/* Small state changes ease instead of snapping. */
+.tabs a, .subnav .chip, .menu-btn, .subscribe, .feed-more, .drawer-close, .cat-toggle, .feed li, .archive li {
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer { transition: none; }
+  .tabs a, .subnav .chip, .menu-btn, .subscribe, .feed-more, .drawer-close, .cat-toggle, .feed li, .archive li { transition: none; }
+}
+/* Print: the content, not the controls. Sections and feeds are opened up. */
+@media print {
+  body { color: #000; background: #fff; }
+  .tabs, .subnav, .menu-btn, .drawer, .drawer-backdrop, .feed-sub, .feed-more, footer { display: none !important; }
+  .cat-body[hidden] { display: block !important; }
+  .feed-extra[hidden] { display: list-item !important; }
+  .category, .hero, .feed, .archive { break-inside: avoid; box-shadow: none; }
+  .category { background: #fff; border: 1px solid #999; }
+  .feed { background: #fff; border-left: 1px solid #999; }
+  a { color: #000; }
+}

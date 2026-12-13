@@ -66,6 +66,9 @@ const SIMILARITY_THRESHOLD = 0.45;
 // How many headlines per feed the index page shows. The full list stays in
 // each XML feed; the index is a scannable summary so the file stays small.
 const INDEX_HEADLINES_PER_FEED = 10;
+// How many of those are visible before the "show more" button: the rest are
+// in the page but hidden until asked for.
+const INDEX_COMPACT_ITEMS = 3;
 
 // Per-feed fetch guard. Pure Node, no library option needed.
 // TIMEOUT per attempt, RETRIES extra tries on fail or timeout.
@@ -95,7 +98,12 @@ function buildFeedUrl(feed) {
     });
     query += ` ${parts.join(' ')}`;
   }
-  const params = new URLSearchParams({ q: query, ...GOOGLE_NEWS_LOCALE });
+  // Per-feed locale, e.g. { "hl": "or-IN", "gl": "IN", "ceid": "IN:or" } for
+  // Odia-language results. Defaults to the English/India locale above.
+  const locale = feed.locale && typeof feed.locale === 'object'
+    ? feed.locale
+    : GOOGLE_NEWS_LOCALE;
+  const params = new URLSearchParams({ q: query, ...locale });
   return `${GOOGLE_NEWS_SEARCH}?${params}`;
 }
 
@@ -161,17 +169,104 @@ function mapFreehireJob(job) {
   const id = String(job.external_id || job.public_slug || '').trim();
   return {
     title: head,
-    link: job.url || '',
-    guid: job.external_id || job.public_slug || job.url || '',
+    // freehire.me now leaves "url" empty and puts the apply link in
+    // "apply_url"; without the fallback every job is dropped as linkless.
+    link: job.url || job.apply_url || '',
+    guid: job.external_id || job.public_slug || job.url || job.apply_url || '',
     pubDate: job.posted_at || '',
     contentSnippet: [location, skills, id].filter(Boolean).join(' | '),
   };
 }
 
-/** Maps a freehire.me search response to our item list. */
+/**
+ * Maps a freehire.me search response to our item list.
+ * Fails loudly when the response shape changes - an empty result that
+ * silently hides every job is worse than a visible [fail] line.
+ */
 function mapFreehireItems(payload) {
-  const rows = Array.isArray(payload && payload.data) ? payload.data : [];
-  return rows.map(mapFreehireJob).filter((it) => it.title && it.link);
+  if (payload == null || payload.data === undefined) return [];
+  const rows = payload.data;
+  if (!Array.isArray(rows)) {
+    throw new Error('freehire response changed: "data" is not a list');
+  }
+  const items = rows.map(mapFreehireJob).filter((it) => it.title && it.link);
+  if (rows.length > 0 && items.length === 0) {
+    throw new Error(`freehire response changed: ${rows.length} rows, none with a title and link`);
+  }
+  return items;
+}
+
+/** Reads a dotted path ("a.b.c") from a value, or undefined when missing. */
+function readPath(source, path) {
+  if (!path) return source;
+  let value = source;
+  for (const key of String(path).split('.')) {
+    if (value == null) return undefined;
+    value = value[key];
+  }
+  return value;
+}
+
+/**
+ * True when a raw source row matches every require rule. A rule is
+ * { path, any }: the value at path (a string or a list) must contain one of
+ * the words, case-insensitive. Works for JSON rows and RSS items alike.
+ */
+function matchesRequire(row, rules) {
+  if (!Array.isArray(rules) || rules.length === 0) return true;
+  return rules.every((rule) => {
+    const value = readPath(row, rule.path);
+    const values = Array.isArray(value) ? value : value == null ? [] : [value];
+    const haystack = values.map((entry) => String(entry).toLowerCase());
+    return (rule.any || []).some((word) =>
+      haystack.some((entry) => entry.includes(String(word).toLowerCase()))
+    );
+  });
+}
+
+/**
+ * Maps one row from a generic JSON job API to our item shape, using the
+ * field paths in the feed's "json" config:
+ *   { title, company, link, date, id, location, description }
+ */
+function mapJsonJob(row, spec = {}) {
+  const read = (key) => {
+    if (!spec[key]) return '';
+    const value = readPath(row, spec[key]);
+    return value == null ? '' : String(value).trim();
+  };
+  const title = read('title');
+  const company = read('company');
+  const head = company ? `${title} at ${company}` : title;
+  return {
+    title: head,
+    link: read('link'),
+    guid: read('id') || read('link'),
+    pubDate: read('date'),
+    contentSnippet: [read('location'), read('description')].filter(Boolean).join(' | '),
+  };
+}
+
+/**
+ * Maps a generic JSON job response to our item list. Like the freehire
+ * source, a changed shape fails loudly instead of producing an empty feed.
+ */
+function mapJsonItems(payload, spec = {}, requireRules) {
+  const source = readPath(payload, spec.items);
+  if (source == null) return [];
+  if (!Array.isArray(source)) throw new Error('JSON feed changed: items is not a list');
+  const rows = source.slice(Number(spec.skip) || 0);
+  const mapped = rows
+    .map((row) => ({ row, item: mapJsonJob(row, spec) }))
+    .filter((pair) => pair.item.title && pair.item.link);
+  // The shape guard runs before the field filter: "no tech jobs today" is an
+  // empty feed, while "no usable rows at all" is a broken API.
+  if (rows.length > 0 && mapped.length === 0) {
+    throw new Error(`JSON feed changed: ${rows.length} rows, none with a title and link`);
+  }
+  return mapped
+    .filter((pair) => matchesRequire(pair.row, requireRules))
+    .map((pair) => pair.item);
 }
 
 /** GET a JSON endpoint with the same timeout guard as the RSS fetcher. */
@@ -342,10 +437,32 @@ function filterByTitle(items, filterWords) {
   });
 }
 
+// Sorting calls dateValue O(n log n) times per list. Parsing the same date
+// string over and over is the only repeated cost in that path, so each item's
+// epoch value is computed once and kept for the life of the object.
+const DATE_VALUES = new WeakMap();
+
+/**
+ * Drops items whose title contains any of the words (case-insensitive).
+ * The inverse of `filter`: for noise a search engine matches in the wrong
+ * sense, such as "IPO pricing" in a feed about API pricing.
+ */
+function filterByExcludedTitle(items, words) {
+  if (!Array.isArray(words) || words.length === 0) return items;
+  const lowered = words.map((word) => String(word).toLowerCase());
+  return items.filter((item) => {
+    const title = String(item.title || '').toLowerCase();
+    return !lowered.some((word) => title.includes(word));
+  });
+}
+
 /** Milliseconds since epoch for sorting, or 0 when the item has no usable date. */
 function dateValue(item) {
+  if (DATE_VALUES.has(item)) return DATE_VALUES.get(item);
   const date = new Date(item.pubDate || item.isoDate || '');
-  return Number.isNaN(date.getTime()) ? 0 : date.getTime();
+  const value = Number.isNaN(date.getTime()) ? 0 : date.getTime();
+  DATE_VALUES.set(item, value);
+  return value;
 }
 
 // ---------------------------------------------------------------------------
@@ -447,65 +564,150 @@ function buildRssXml(feed, items) {
 // category spans the full width (breaking bundles on top). Each category
 // also gets its own archive page with every story in it.
 
-/** One feed card: title, description, top headlines. "big" enlarges headlines (breaking). */
-function renderFeedCard(result, big) {
+/** One feed card: title, description, top headlines. */
+function renderFeedCard(result) {
   const feed = result.feed;
   const shown = result.items.slice(0, INDEX_HEADLINES_PER_FEED);
   const rows = shown
-    .map((item) => {
+    .map((item, index) => {
       const pub = item.pubDate || item.isoDate || '';
       const publisher = publisherOf(item);
       const meta = [publisher, relativeTime(pub)].filter(Boolean).join(' | ');
+      const extra = index >= INDEX_COMPACT_ITEMS;
       return `
-          <li>
-            <a class="headline" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
-            ${meta ? `<span class="meta">${escapeText(meta)}</span>` : ''}
+          <li${extra ? ' class="feed-extra" hidden' : ''}>
+            <a class="headline" dir="auto" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
+            ${meta ? `<span class="meta" dir="auto">${escapeText(meta)}</span>` : ''}
           </li>`;
     })
     .join('');
+  const extraCount = Math.max(0, shown.length - INDEX_COMPACT_ITEMS);
+  const more = extraCount
+    ? `<button type="button" class="feed-more" aria-expanded="false" data-more="${extraCount}">Show ${extraCount} more</button>`
+    : '';
 
   return `
-        <section class="feed${big ? ' big' : ''}">
-          <h3>
-            <a href="${escapeText(feed.filename)}.xml">${escapeText(feed.title)}</a>
-            <span class="count">top ${shown.length} of ${result.items.length} unique</span>
-          </h3>
-          <p class="desc">${escapeText(feed.description)}</p>
+        <section class="feed" data-feed="${escapeText(feed.filename)}">
+          <div class="feed-head">
+            <h3 dir="auto">
+              <a href="${escapeText(feed.filename)}.xml">${escapeText(feed.title)}</a>
+            </h3>
+            <span class="feed-actions">
+              <span class="count">${shown.length} of ${result.total ?? result.items.length} unique</span>
+              <button type="button" class="feed-sub" data-url="${escapeText(SITE_URL)}/${escapeText(feed.filename)}.xml" aria-label="Copy the RSS link for ${escapeText(feed.title)}">RSS</button>
+            </span>
+          </div>
+          <p class="desc" dir="auto">${escapeText(feed.description)}</p>
           <ul>${rows}
           </ul>
+          ${more}
         </section>`;
 }
 
-/** One category block: header plus a grid of feed cards. Empty feeds are hidden. */
-function renderCategory(cat, results, totalItems) {
-  const nonEmpty = results.filter((r) => r.items.length > 0);
-  if (nonEmpty.length === 0) return '';
-  const cards = nonEmpty.map((r) => renderFeedCard(r, cat.full)).join('\n');
-  const allLink = totalItems
-    ? `<a class="all-link" href="category-${escapeText(cat.slug)}.html">All ${totalItems} stories</a>`
-    : '';
+/**
+ * Per-section drill-down: one chip per feed (a select on narrow screens), so
+ * a broad topic like Odisha can be narrowed to one source. Filters the cards
+ * in the browser only; the XML feeds are untouched.
+ */
+function renderSubnav(cat, results) {
+  if (results.length < 2) return '';
+  const chips = results
+    .map((r) => `<button type="button" class="chip" data-feed="${escapeText(r.feed.filename)}">${escapeText(r.feed.title)}<span class="chip-count">${r.items.length}</span></button>`)
+    .join('');
+  const options = results
+    .map((r) => `<option value="${escapeText(r.feed.filename)}">${escapeText(r.feed.title)} (${r.items.length})</option>`)
+    .join('');
   return `
-      <section class="category" id="cat-${escapeText(cat.slug)}" data-cat="${escapeText(cat.slug)}" style="--cat:${escapeText(cat.accent)}">
+        <div class="subnav" data-subnav="${escapeText(cat.slug)}" role="group" aria-label="Filter ${escapeText(cat.label)} by feed">
+          <span class="subnav-label" aria-hidden="true">Feeds</span>
+          <div class="chips">
+            <button type="button" class="chip active" data-feed="">All</button>
+            ${chips}
+          </div>
+          <select class="subnav-select" aria-label="Filter ${escapeText(cat.label)} feeds">
+            <option value="">All ${escapeText(cat.label)}</option>
+            ${options}
+          </select>
+        </div>`;
+}
+
+/**
+ * One category block: a collapsible box with the feed cards inside.
+ * emptyNote keeps the box (and its tab) when every card was deduped away.
+ */
+function renderCategory(cat, results, totalItems, emptyNote, failed = []) {
+  const nonEmpty = results.filter((r) => r.items.length > 0);
+  if (nonEmpty.length === 0 && !emptyNote && failed.length === 0) return '';
+  const cards = nonEmpty.map((r) => renderFeedCard(r)).join('\n');
+  const slug = escapeText(cat.slug);
+  const allLink = totalItems
+    ? `<a class="all-link" href="category-${slug}.html">All ${totalItems} stories</a>`
+    : '';
+  const failRows = failed
+    .map((f) => `<p class="feed-fail">[fail] ${escapeText(f.title)} - ${escapeText(f.message)}</p>`)
+    .join('\n          ');
+  const body = nonEmpty.length
+    ? `${renderSubnav(cat, nonEmpty)}
+          <div class="grid">${cards}
+          </div>
+          ${failRows}`
+    : `${emptyNote ? `<p class="empty-note">${escapeText(emptyNote)}</p>` : ''}
+          ${failRows}`;
+  return `
+      <section class="category" id="cat-${slug}" data-cat="${slug}" style="--cat:${escapeText(cat.accent)}">
         <div class="cat-head">
-          <h2>${escapeText(cat.label)}</h2>
+          <h2 dir="auto">
+            <button type="button" class="cat-toggle" aria-expanded="true" aria-controls="cat-body-${slug}">
+              <span class="chevron" aria-hidden="true"></span>${escapeText(cat.label)}
+            </button>
+          </h2>
           ${allLink}
         </div>
-        <div class="grid${cat.full ? ' full' : ''}">${cards}
+        <div class="cat-body" id="cat-body-${slug}">
+          ${body}
         </div>
       </section>`;
+}
+
+/**
+ * The reader's topic tree inside the drawer: every visible section with the
+ * feeds that have items. The entries are buttons, wired in index.js, so a
+ * feed can open its section and filter to itself.
+ */
+function renderTopicTree(cats, byFilename) {
+  return cats
+    .map((cat) => {
+      const feeds = (cat.filenames || [])
+        .map((name) => byFilename[name])
+        .filter((r) => r && r.items.length > 0)
+        .map((r) => `<li><button type="button" class="tree-link" data-goto-feed="${escapeText(r.feed.filename)}">${escapeText(r.feed.title)}</button></li>`)
+        .join('');
+      return `
+        <div class="tree-topic">
+          <button type="button" class="tree-link tree-topic-link" data-goto-topic="${escapeText(cat.slug)}" style="--cat:${escapeText(cat.accent)}">${escapeText(cat.label)}</button>
+          <ul>${feeds}</ul>
+        </div>`;
+    })
+    .join('');
 }
 
 /** Sticky tab bar. Plain anchors scroll without JS; the inline script below
  * upgrades them to filter tabs. */
 function renderTabs(cats) {
-  const tabs = [{ slug: 'all', label: 'All' }]
-    .concat(cats.map((c) => ({ slug: c.slug, label: c.label })));
+  const tabs = [{ slug: 'all', label: 'All', accent: '' }]
+    .concat(cats.map((c) => ({ slug: c.slug, label: c.label, accent: c.accent || '' })));
   const links = tabs
-    .map((t) => `<a href="#${t.slug === 'all' ? 'top' : `cat-${escapeText(t.slug)}`}" data-tab="${escapeText(t.slug)}">${escapeText(t.label)}</a>`)
+    .map((t) => {
+      const attrs = t.accent
+        ? ` style="--cat:${escapeText(t.accent)}"`
+        : ' class="tab-all"';
+      return `<a href="#${t.slug === 'all' ? 'top' : `cat-${escapeText(t.slug)}`}" data-tab="${escapeText(t.slug)}" dir="auto"${attrs}><span class="tab-dot"></span>${escapeText(t.label)}</a>`;
+    })
     .join('\n          ');
   return `
       <nav class="tabs">
           ${links}
+          <button type="button" class="tabs-action" id="toggleAll">Collapse all</button>
       </nav>`;
 }
 
@@ -567,11 +769,15 @@ function buildHero(results) {
 function buildCategoryItems(cat, byFilename) {
   const seen = [];
   const seenIds = new Set();
+  const seenLinks = new Set();
   const items = [];
   for (const filename of cat.filenames || []) {
     const result = byFilename[filename];
     if (!result) continue;
     for (const item of result.items) {
+      const link = String(item.link || '');
+      if (link && seenLinks.has(link)) continue;
+      if (link) seenLinks.add(link);
       if (item._dedupeById) {
         const id = item.guid || item.link;
         if (seenIds.has(id)) continue;
@@ -605,25 +811,6 @@ function updatedTime() {
   return `<time class="updated-time" datetime="${now.toISOString()}">${now.toUTCString()}</time>`;
 }
 
-// Converts every <time class="updated-time"> to the reader's local timezone.
-// The page is static, so this has to happen in the browser.
-const LOCAL_TIME_SCRIPT = `
-<script>
-(() => {
-  const format = new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
-  for (const el of document.querySelectorAll('time.updated-time')) {
-    const when = new Date(el.getAttribute('datetime'));
-    if (Number.isNaN(when.getTime())) continue;
-    el.textContent = format.format(when);
-    el.title = when.toUTCString();
-  }
-})();
-</script>
-`;
-
 /**
  * One archive page per category: every story in that category, newest first.
  * The front page stays a scannable summary; this is the full list.
@@ -636,8 +823,8 @@ function buildArchiveHtml(cat, items) {
       const meta = [publisher, relativeTime(pub)].filter(Boolean).join(' | ');
       return `
           <li>
-            <a class="headline" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
-            ${meta ? `<span class="meta">${escapeText(meta)}</span>` : ''}
+            <a class="headline" dir="auto" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
+            ${meta ? `<span class="meta" dir="auto">${escapeText(meta)}</span>` : ''}
           </li>`;
     })
     .join('');
@@ -649,27 +836,28 @@ function buildArchiveHtml(cat, items) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="All ${escapeText(String(items.length))} ${escapeText(cat.label)} stories, deduplicated. PN Broadcast.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23e86a17'/><circle cx='10' cy='22' r='3' fill='white'/><path d='M6 14a10 10 0 0 1 10 10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/><path d='M6 7a17 17 0 0 1 17 17' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/></svg>">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23e86a17'/><circle cx='10' cy='22' r='3' fill='white'/><path d='M6 14a10 10 0 0 1 10 10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/><path d='M6 7a17 17 0 0 1 17 17' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/></svg>">
   <title>${escapeText(cat.label)} - all stories - PN Broadcast</title>
-  <style>${PAGE_CSS}</style>
+  <link rel="stylesheet" href="site.css">
 </head>
 <body>
   <div class="wrap" id="top">
-    <header class="masthead">
-      <h1 class="brand">${escapeText(cat.label)}</h1>
+    <header class="masthead archive-head" style="--cat:${escapeText(cat.accent)}">
+      <h1 class="brand" dir="auto">${escapeText(cat.label)}</h1>
       <p class="tagline">All ${items.length} stories, deduplicated. Updated ${updated}.</p>
       <div class="mast-row">
-        <a class="subscribe" href="./">Back to PN Broadcast</a>
-        <a class="all-link" href="feeds.opml">Subscribe to all feeds</a>
+        <a class="all-link" href="./">Back to PN Broadcast</a>
+        <a class="subscribe" href="feeds.opml">Subscribe to all feeds</a>
       </div>
     </header>
-    <section class="archive">
+    <main class="archive">
       <ul>${rows}
       </ul>
-    </section>
+    </main>
     <footer>Generated by PN Broadcast. Personal project, view-only.</footer>
   </div>
-${LOCAL_TIME_SCRIPT}
+<script src="site.js"></script>
 </body>
 </html>`;
 }
@@ -684,8 +872,8 @@ ${LOCAL_TIME_SCRIPT}
       const meta = [publisher, w.source, relativeTime(pub)].filter(Boolean).join(' | ');
       return `
           <li>
-            <a class="hero-headline" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
-            ${meta ? `<span class="meta">${escapeText(meta)}</span>` : ''}
+            <a class="hero-headline" dir="auto" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
+            ${meta ? `<span class="meta" dir="auto">${escapeText(meta)}</span>` : ''}
           </li>`;
     })
     .join('');
@@ -697,140 +885,6 @@ ${LOCAL_TIME_SCRIPT}
       </section>`;
 }
 
-// Shared styles for the index page and the category archive pages.
-const PAGE_CSS = `
-    :root {
-      --bg: #fafafa;
-      --fg: #1a1a1a;
-      --muted: #6b7280;
-      --card: #ffffff;
-      --border: #e5e7eb;
-      --accent: #e86a17;
-      --font-head: Georgia, 'Times New Roman', serif;
-      --font-body: system-ui, -apple-system, 'Segoe UI', sans-serif;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #101418;
-        --fg: #e7e9ec;
-        --muted: #9aa3ad;
-        --card: #171c22;
-        --border: #262d35;
-      }
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: var(--font-body);
-      background: var(--bg);
-      color: var(--fg);
-      line-height: 1.5;
-    }
-    .wrap { max-width: 74rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
-    .masthead { padding: 2rem 0 1.25rem; border-bottom: 1px solid var(--border); }
-    .brand { font-family: var(--font-head); font-size: 1.9rem; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
-    .tagline { color: var(--muted); margin: 0.25rem 0 0; }
-    .mast-row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; margin-top: 0.9rem; }
-    .updated { color: var(--muted); font-size: 0.9rem; }
-    .subscribe {
-      display: inline-block;
-      background: var(--accent);
-      color: #fff;
-      text-decoration: none;
-      padding: 0.45rem 0.95rem;
-      border-radius: 6px;
-      font-size: 0.9rem;
-      font-weight: 600;
-    }
-    .tabs {
-      position: sticky;
-      top: 0;
-      z-index: 10;
-      background: var(--bg);
-      padding: 0.6rem 0;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.4rem;
-    }
-    .tabs a {
-      color: var(--muted);
-      text-decoration: none;
-      font-size: 0.85rem;
-      font-weight: 600;
-      padding: 0.35rem 0.7rem;
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      background: var(--card);
-    }
-    .tabs a.active { color: #fff; background: var(--accent); border-color: var(--accent); }
-    .hero { margin-top: 1.5rem; }
-    .hero-label {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      font-size: 0.95rem;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--muted);
-      margin: 0 0 0.5rem;
-    }
-    .hero-label::before { content: ''; width: 5px; height: 1.05em; background: var(--accent); border-radius: 2px; }
-    .hero-list { list-style: none; margin: 0; padding: 0; }
-    .hero-list li { padding: 0.8rem 0; border-bottom: 1px solid var(--border); }
-    .hero-list li:first-child { padding-top: 0.25rem; }
-    .hero-list a.hero-headline {
-      font-family: var(--font-head);
-      font-size: 1.35rem;
-      line-height: 1.3;
-      color: var(--fg);
-      text-decoration: none;
-      display: block;
-    }
-    .hero-list a.hero-headline:hover { text-decoration: underline; }
-    .category { margin-top: 2.25rem; }
-    .category h2 {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      font-size: 0.95rem;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--muted);
-      margin: 0 0 0.75rem;
-    }
-    .category h2::before { content: ''; width: 5px; height: 1.05em; background: var(--cat); border-radius: 2px; }
-    .cat-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.75rem; }
-    .cat-head h2 { margin: 0 0 0.75rem; }
-    .all-link { color: var(--accent); font-size: 0.85rem; font-weight: 600; text-decoration: none; }
-    .all-link:hover { text-decoration: underline; }
-    .grid { display: grid; grid-template-columns: 1fr; gap: 1.25rem; }
-    @media (min-width: 900px) {
-      .grid { grid-template-columns: 1fr 1fr; }
-      .grid.full { grid-template-columns: 1fr; }
-    }
-    .feed { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.1rem; }
-    .feed h3 { margin: 0 0 0.15rem; font-size: 1.05rem; }
-    .feed h3 a { color: var(--fg); text-decoration: none; }
-    .feed h3 a:hover { text-decoration: underline; }
-    .feed .count { color: var(--muted); font-size: 0.8rem; font-weight: normal; margin-left: 0.4rem; }
-    .feed .desc { color: var(--muted); font-size: 0.85rem; margin: 0 0 0.6rem; }
-    .feed ul { list-style: none; margin: 0; padding: 0; }
-    .feed li { padding: 0.5rem 0; border-top: 1px solid var(--border); }
-    .feed li:first-child { border-top: 0; }
-    .feed li a.headline { color: var(--fg); text-decoration: none; font-family: var(--font-head); font-size: 0.98rem; line-height: 1.35; }
-    .feed li a.headline:hover { text-decoration: underline; }
-    .feed.big li a.headline { font-size: 1.12rem; }
-    .feed .meta { display: block; color: var(--muted); font-size: 0.78rem; margin-top: 0.15rem; }
-    .archive { margin-top: 1.5rem; }
-    .archive ul { list-style: none; margin: 0; padding: 0; }
-    .archive li { padding: 0.6rem 0; border-bottom: 1px solid var(--border); }
-    .archive li a.headline { color: var(--fg); text-decoration: none; font-family: var(--font-head); font-size: 1rem; line-height: 1.35; }
-    .archive li a.headline:hover { text-decoration: underline; }
-    .archive .meta { display: block; color: var(--muted); font-size: 0.78rem; margin-top: 0.15rem; }
-    footer { margin-top: 3rem; color: var(--muted); font-size: 0.85rem; text-align: center; }
-    footer a { color: var(--muted); }
-`;
 
 /**
  * Builds the index page and one archive page per category.
@@ -838,35 +892,83 @@ const PAGE_CSS = `
  * { filename, html } pairs to write to public/.
  * categories comes from feeds.json so the manage UI can edit it.
  */
-function buildPages(results, categories) {
+function buildPages(results, categories, failures = []) {
+  const failedByFilename = new Map((failures || []).map((failure) => [failure.filename, failure]));
   const byFilename = {};
   for (const result of results) byFilename[result.feed.filename] = result;
 
   // A config without categories is allowed: every feed falls into "More".
   const cats = Array.isArray(categories) ? categories : [];
+  // Hidden topics stay in feeds.json (and keep their feeds out of "More")
+  // but are not rendered at all.
+  const visibleCats = cats.filter((cat) => !cat.hidden);
+  // Feeds (or bundles) that live only in hidden topics are hidden from the
+  // hero too - otherwise a paused topic would still surface in Top Stories.
+  const hiddenOnly = new Set(
+    cats
+      .filter((cat) => cat.hidden)
+      .flatMap((cat) => cat.filenames || [])
+      .filter((name) => !visibleCats.some((cat) => (cat.filenames || []).includes(name)))
+  );
+  // One story once across the topic boxes. Bundles are summaries, so they
+  // neither consume nor filter; regular feed cards do. Each card keeps at
+  // most the 10 headlines it would show anyway.
+  const pageSeen = [];
+  const pageLinks = new Set();
+  const pageResults = (list) =>
+    list.map((result) => {
+      if (Array.isArray(result.feed.sources)) return result;
+      const kept = [];
+      for (const item of result.items) {
+        if (kept.length >= INDEX_HEADLINES_PER_FEED) break;
+        const link = String(item.link || '');
+        if (link && pageLinks.has(link)) continue;
+        const tokens = itemTokens(item, isGoogleNewsUrl(item.link));
+        if (isDuplicate(tokens, pageSeen)) continue;
+        if (link) pageLinks.add(link);
+        pageSeen.push(tokens);
+        kept.push(item);
+      }
+      return { ...result, items: kept, total: result.items.length };
+    });
+
   const sections = [];
   const shownCats = [];
   const archives = [];
-  for (const cat of cats) {
-    const catResults = (cat.filenames || []).map((f) => byFilename[f]).filter(Boolean);
-    if (catResults.length > 0) {
-      const items = buildCategoryItems(cat, byFilename);
-      archives.push({ filename: `category-${cat.slug}.html`, html: buildArchiveHtml(cat, items) });
-      const html = renderCategory(cat, catResults, items.length);
-      if (html) {
-        sections.push(html);
-        shownCats.push(cat);
-      }
+  // The page-filtered results, so the drawer tree never links to an empty card.
+  const shownByFilename = {};
+  for (const cat of visibleCats) {
+    const catResults = pageResults(
+      (cat.filenames || []).map((f) => byFilename[f]).filter(Boolean)
+    );
+    for (const result of catResults) shownByFilename[result.feed.filename] = result;
+    const failed = (cat.filenames || []).map((name) => failedByFilename.get(name)).filter(Boolean);
+    if (catResults.length === 0 && failed.length === 0) continue;
+    const items = buildCategoryItems(cat, byFilename);
+    archives.push({ filename: `category-${cat.slug}.html`, html: buildArchiveHtml(cat, items) });
+    // A section with nothing to show keeps its tab: it says why (all deduped
+    // away, no items this run) and names any feed that failed to fetch.
+    const hasCards = catResults.some((r) => r.items.length > 0);
+    const hadItems = catResults.some((r) => (r.total ?? r.items.length) > 0);
+    const emptyNote = hasCards
+      ? ''
+      : hadItems
+        ? 'Nothing new here - these stories are already shown in another topic.'
+        : 'No items this run.';
+    const html = renderCategory(cat, catResults, items.length, emptyNote, failed);
+    if (html) {
+      sections.push(html);
+      shownCats.push(cat);
     }
   }
   // Safety net: any feed not listed above still appears.
   const known = new Set(cats.flatMap((c) => c.filenames || []));
   const leftovers = results.filter((r) => !known.has(r.feed.filename));
   if (leftovers.length > 0) {
-    const more = { label: 'More', slug: 'more', accent: '#607d8b', full: false, filenames: leftovers.map((r) => r.feed.filename) };
+    const more = { label: 'More', slug: 'more', accent: '#607d8b', filenames: leftovers.map((r) => r.feed.filename) };
     const items = buildCategoryItems(more, byFilename);
     archives.push({ filename: `category-${more.slug}.html`, html: buildArchiveHtml(more, items) });
-    const html = renderCategory(more, leftovers, items.length);
+    const html = renderCategory(more, pageResults(leftovers), items.length);
     if (html) {
       sections.push(html);
       shownCats.push(more);
@@ -874,7 +976,7 @@ function buildPages(results, categories) {
   }
 
   const updated = updatedTime();
-  const hero = renderHero(buildHero(results));
+  const hero = renderHero(buildHero(results.filter((r) => !hiddenOnly.has(r.feed.filename))));
   const tabs = renderTabs(shownCats);
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -882,53 +984,54 @@ function buildPages(results, categories) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="PN Broadcast - deduped RSS feeds for Rourkela, Odisha, AI and web dev. Same story, many publishers, one headline.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23e86a17'/><circle cx='10' cy='22' r='3' fill='white'/><path d='M6 14a10 10 0 0 1 10 10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/><path d='M6 7a17 17 0 0 1 17 17' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/></svg>">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23e86a17'/><circle cx='10' cy='22' r='3' fill='white'/><path d='M6 14a10 10 0 0 1 10 10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/><path d='M6 7a17 17 0 0 1 17 17' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/></svg>">
   <title>PN Broadcast</title>
-  <style>${PAGE_CSS}</style>
+  <link rel="stylesheet" href="site.css">
 </head>
 <body>
   <div class="wrap" id="top">
     <header class="masthead">
-      <h1 class="brand">PN Broadcast</h1>
+      <div class="mast-top">
+        <h1 class="brand">
+          <svg class="brand-mark" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#e86a17"/><circle cx="10" cy="22" r="3" fill="#fff"/><path d="M6 14a10 10 0 0 1 10 10" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M6 7a17 17 0 0 1 17 17" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
+          PN Broadcast
+        </h1>
+        <button class="menu-btn" id="menuBtn" aria-label="Open the feed manager" aria-expanded="false" aria-controls="sidePanel">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          Manage
+        </button>
+      </div>
       <p class="tagline">Same story, many publishers - one headline.</p>
       <div class="mast-row">
-        <span class="updated">Updated ${updated}</span>
+        <span class="updated"><span class="live-dot" aria-hidden="true"></span>Updated ${updated}</span>
         <a class="subscribe" href="feeds.opml">Subscribe to all feeds</a>
       </div>
     </header>
-    ${tabs}
-    ${hero}
-    ${sections.join('\n')}
-    <footer>Generated by PN Broadcast. Personal project, view-only. <a href="manage.html">Manage feeds</a></footer>
+    <main>
+      ${tabs}
+      ${hero}
+      ${sections.join('\n')}
+    </main>
+    <footer>Generated by PN Broadcast. Personal project, view-only.</footer>
   </div>
-<script>
-(() => {
-  const tabs = [...document.querySelectorAll('.tabs a')];
-  const sections = [...document.querySelectorAll('.category')];
-  const show = (name) => {
-    for (const tab of tabs) {
-      tab.classList.toggle('active', tab.getAttribute('data-tab') === name);
-    }
-    for (const section of sections) {
-      const visible = name === 'all' || section.getAttribute('data-cat') === name;
-      section.style.display = visible ? '' : 'none';
-    }
-  };
-  for (const tab of tabs) {
-    tab.addEventListener('click', (event) => {
-      event.preventDefault();
-      const name = tab.getAttribute('data-tab');
-      show(name);
-      try { history.replaceState(null, '', '#' + name); } catch { /* older browsers */ }
-    });
-  }
-  const raw = (location.hash || '#all').slice(1);
-  const initial = raw.startsWith('cat-') ? raw.slice(4) : raw;
-  const known = tabs.some((tab) => tab.getAttribute('data-tab') === initial);
-  show(known ? initial : 'all');
-})();
-</script>
-${LOCAL_TIME_SCRIPT}
+  <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+  <aside class="drawer" id="sidePanel" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true">
+    <div class="drawer-head">
+      <h2 id="drawerTitle">Topics and tools</h2>
+      <button class="drawer-close" id="drawerClose" aria-label="Close the menu">Close</button>
+    </div>
+    <p class="drawer-hint">Jump to a topic or feed, or manage the list. Changes open a pull request you review and merge on GitHub.</p>
+    <details class="drawer-browse">
+      <summary>Browse topics and feeds</summary>
+      <nav class="drawer-tree" aria-label="Topics and feeds">
+        ${renderTopicTree(shownCats, shownByFilename)}
+      </nav>
+    </details>
+    <div class="drawer-slot" id="manageSlot"></div>
+  </aside>
+<script src="site.js"></script>
+<script src="index.js"></script>
 </body>
 </html>`;
   return { html, archives };
@@ -979,11 +1082,16 @@ function itemTokens(item, strip) {
 function buildBundleItems(bundle, resultsByFilename) {
   const seen = [];
   const seenIds = new Set();
+  const seenLinks = new Set();
   const merged = [];
   for (const filename of bundle.sources || []) {
     const result = resultsByFilename[filename];
     if (!result) continue; // source failed this run - the bundle skips it
     for (const item of result.items) {
+      // Same URL means the same story, whatever the headline says.
+      const link = String(item.link || '');
+      if (link && seenLinks.has(link)) continue;
+      if (link) seenLinks.add(link);
       // Id-dedupe items (job postings) are kept as-is: same company, different
       // role is a different item, not a repeat of one story.
       if (item._dedupeById) {
@@ -1006,6 +1114,35 @@ function buildBundleItems(bundle, resultsByFilename) {
   merged.sort((a, b) => dateValue(b) - dateValue(a));
   const maxItems = Number.isFinite(bundle.maxItems) ? bundle.maxItems : 100;
   return merged.slice(0, maxItems);
+}
+
+/**
+ * Counts stories that appear in more than one base feed after each feed's own
+ * dedupe. This is the guide for tightening a query when a new feed overlaps an
+ * old one - it only reports, it never changes the output.
+ */
+function overlapReport(results) {
+  const entries = [];
+  for (const result of results || []) {
+    for (const item of result.items || []) {
+      entries.push({
+        feed: result.feed.filename,
+        tokens: itemTokens(item, isGoogleNewsUrl(item.link)),
+      });
+    }
+  }
+  const counts = new Map();
+  for (let i = 0; i < entries.length; i++) {
+    for (let j = i + 1; j < entries.length; j++) {
+      const a = entries[i];
+      const b = entries[j];
+      if (a.feed === b.feed) continue;
+      if (similarityScore(a.tokens, b.tokens) < SIMILARITY_THRESHOLD) continue;
+      const key = [a.feed, b.feed].sort().join(' / ');
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1031,12 +1168,24 @@ function loadConfig() {
 async function processFeed(feed, parser) {
   const url = buildFeedUrl(feed);
   const strip = isGoogleNewsUrl(url);
-  // JSON sources (freehire.me) are fetched directly, RSS goes through the parser.
-  const parsed = feed.type === 'freehire'
-    ? { items: mapFreehireItems(await fetchJsonWithRetry(url)) }
-    : await fetchWithRetry(parser, url);
+  // JSON sources are fetched directly, RSS goes through the parser.
+  let parsed;
+  if (feed.type === 'freehire') {
+    parsed = { items: mapFreehireItems(await fetchJsonWithRetry(url)) };
+  } else if (feed.type === 'json') {
+    parsed = { items: mapJsonItems(await fetchJsonWithRetry(url), feed.json || {}, feed.require) };
+  } else {
+    parsed = await fetchWithRetry(parser, url);
+    // Optional field filter, e.g. only tech categories from a job board.
+    if (Array.isArray(feed.require) && feed.require.length > 0) {
+      parsed = { ...parsed, items: (parsed.items || []).filter((item) => matchesRequire(item, feed.require)) };
+    }
+  }
 
-  const titleFiltered = filterByTitle(parsed.items, feed.filter);
+  const titleFiltered = filterByExcludedTitle(
+    filterByTitle(parsed.items, feed.filter),
+    feed.titleExclude
+  );
   const titleDropped = parsed.items.length - titleFiltered.length;
 
   const maxAgeDays = Number.isFinite(feed.maxAgeDays)
@@ -1091,6 +1240,9 @@ async function main() {
   fs.mkdirSync(OUTPUT_DIR, { recursive: true });
   const parser = new Parser();
   const results = [];
+  // Feeds that could not be fetched this run, kept so the page can say so
+  // instead of silently dropping them.
+  const failures = [];
 
   // The subscription list comes from config alone, so it is written even
   // if every feed fetch below fails.
@@ -1115,11 +1267,14 @@ async function main() {
       const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
       const ageNote = result.ageDropped > 0 ? ` (-${result.ageDropped} old)` : '';
       const offNote = result.titleDropped > 0 ? ` (-${result.titleDropped} off-topic)` : '';
+      // An empty feed is not an error, but it should not look like success.
+      const tag = result.items.length === 0 ? '[warn]' : '[ok]  ';
       console.log(
-        `[ok]   ${String(feed.title).padEnd(18)} ` +
+        `${tag} ${String(feed.title).padEnd(18)} ` +
           `${String(result.total).padStart(3)}${offNote}${ageNote} -> ${String(result.items.length).padStart(3)} unique  (${seconds}s)`
       );
     } catch (err) {
+      failures.push({ filename: feed.filename, title: feed.title || feed.filename, message: err.message });
       console.error(`[fail] ${feed.title || feed.filename}: ${err.message}`);
     }
   }
@@ -1149,8 +1304,18 @@ async function main() {
     );
   }
 
+  // Which feeds still share stories after their own dedupe? A hint for the
+  // next query edit, never a change to the output.
+  const overlaps = overlapReport(results);
+  if (overlaps.length > 0) {
+    console.log('\nFeeds sharing stories (a hint to tighten the queries):');
+    for (const [pair, count] of overlaps.slice(0, 10)) {
+      console.log(`  [overlap] ${pair}: ${count} shared`);
+    }
+  }
+
   if (results.length + bundleResults.length > 0) {
-    const pages = buildPages(results.concat(bundleResults), categories);
+    const pages = buildPages(results.concat(bundleResults), categories, failures);
     fs.writeFileSync(path.join(OUTPUT_DIR, 'index.html'), pages.html, 'utf8');
     for (const archive of pages.archives) {
       fs.writeFileSync(path.join(OUTPUT_DIR, archive.filename), archive.html, 'utf8');
@@ -1158,12 +1323,33 @@ async function main() {
     console.log(`Wrote index.html + ${pages.archives.length} category archive pages.`);
   }
 
-  // The manage UI is a static page kept in assets/ and copied here, since
-  // public/ is gitignored and rebuilt from scratch on every run. It is
-  // copied even if every feed failed, so the page stays reachable.
-  // manage.js imports manage-core.js, so both must be copied next to
-  // each other for the relative import to resolve.
-  for (const name of ['manage.html', 'manage.js', 'manage-core.js']) {
+  // Static assets are kept in assets/ and copied here, since public/ is
+  // gitignored and rebuilt from scratch on every run. They are copied even if
+  // every feed failed, so the pages stay reachable.
+  //
+  // The manage page and its assets get a build-time version in every URL: it
+  // is loaded inside the drawer, and a cached copy would otherwise hide a
+  // fresh deploy for the cache lifetime. The version changes every build.
+  const version = Date.now().toString(36);
+  const readAsset = (name) => fs.readFileSync(path.join(__dirname, 'assets', name), 'utf8');
+  const writeAsset = (name, text) => fs.writeFileSync(path.join(OUTPUT_DIR, name), text, 'utf8');
+  writeAsset('manage.css', readAsset('manage.css'));
+  writeAsset('manage-core.js', readAsset('manage-core.js'));
+  writeAsset(
+    'manage.js',
+    readAsset('manage.js').replace('./manage-core.js', `./manage-core.js?v=${version}`)
+  );
+  writeAsset(
+    'manage.html',
+    readAsset('manage.html')
+      .replace('href="manage.css"', `href="manage.css?v=${version}"`)
+      .replace('src="manage.js"', `src="manage.js?v=${version}"`)
+  );
+  writeAsset(
+    'index.js',
+    readAsset('index.js').replace('manage.html?embed=1', `manage.html?embed=1&v=${version}`)
+  );
+  for (const name of ['site.css', 'site.js', 'favicon-32.png']) {
     const src = path.join(__dirname, 'assets', name);
     if (fs.existsSync(src)) {
       fs.copyFileSync(src, path.join(OUTPUT_DIR, name));
@@ -1197,6 +1383,7 @@ module.exports = {
   isDuplicate,
   filterByAge,
   filterByTitle,
+  filterByExcludedTitle,
   escapeText,
   relativeTime,
   publisherOf,
@@ -1205,8 +1392,12 @@ module.exports = {
   buildFeedUrl,
   buildBundleItems,
   buildHero,
+  overlapReport,
   mapFreehireJob,
   mapFreehireItems,
+  mapJsonJob,
+  mapJsonItems,
+  matchesRequire,
   buildPages,
   isGoogleNewsUrl,
   validateConfig,

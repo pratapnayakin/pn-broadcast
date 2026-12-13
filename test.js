@@ -18,6 +18,7 @@ const {
   isDuplicate,
   filterByAge,
   filterByTitle,
+  filterByExcludedTitle,
   escapeText,
   relativeTime,
   publisherOf,
@@ -26,8 +27,11 @@ const {
   buildFeedUrl,
   buildBundleItems,
   buildHero,
+  overlapReport,
   mapFreehireJob,
   mapFreehireItems,
+  mapJsonItems,
+  matchesRequire,
   buildPages,
   isGoogleNewsUrl,
   validateConfig,
@@ -35,11 +39,29 @@ const {
 const { freshItems } = require('./notify.js');
 const {
   NEW_SECTION,
+  EMPTY_ARCHIVE,
   slugify,
   splitList,
   buildEntry,
   buildFeedUrl: buildFeedUrlUi,
+  buildSection,
   updateEntry,
+  updateSection,
+  applySection,
+  removeSection,
+  moveFeedToSection,
+  moveFeedInSection,
+  applyBundle,
+  updateBundle,
+  removeBundle,
+  archiveFeed,
+  archiveTopic,
+  archiveBundle,
+  removeArchivedFeed,
+  removeArchivedTopic,
+  removeArchivedBundle,
+  sectionInfo,
+  tabLabels,
   applyEntry,
   removeFeed,
   formatJson,
@@ -63,6 +85,21 @@ const {
   const tokens = extractTokens('ରାଉରକେଲା ରେ ଖବର');
   assert(tokens.has('ରାଉରକେଲା'), 'tokenizes Odia-script words');
   assert(!tokens.has('ରେ'), 'drops short Odia words');
+}
+
+// Regional scripts tokenize too: letters and combining marks survive.
+{
+  const cases = [
+    'दिल्ली में भारी बारिश',
+    'சென்னையில் கனமழை எச்சரிக்கை',
+    'কলকাতায় ভারী বৃষ্টি',
+    'الطقس بارد في دلهي',
+  ];
+  for (const title of cases) {
+    assert(extractTokens(title).size > 0, `tokenizes: ${title}`);
+  }
+  assert(extractTokens('दिल्ली में भारी बारिश').has('दिल्ली'), 'keeps a Devanagari word');
+  assert(extractTokens('الطقس بارد في دلهي').has('الطقس'), 'keeps an Arabic word');
 }
 
 // --- stemming --------------------------------------------------------------
@@ -146,6 +183,18 @@ const {
 
   // neither keywords nor url -> clear error
   assert.throws(() => buildFeedUrl({}), /needs either/, 'fails with a clear error');
+
+  // a per-feed locale targets a regional Google News edition
+  const regional = { keywords: ['Odisha'], locale: { hl: 'or-IN', gl: 'IN', ceid: 'IN:or' } };
+  const regionalUrl = buildFeedUrl(regional);
+  const params = new URL(regionalUrl).searchParams;
+  assert.strictEqual(params.get('hl'), 'or-IN', 'per-feed locale is used');
+  assert.strictEqual(params.get('ceid'), 'IN:or', 'per-feed locale keeps ceid');
+  assert.strictEqual(
+    buildFeedUrlUi(regional),
+    regionalUrl,
+    'manage page builds the same URL for a regional locale'
+  );
 }
 
 // --- buildBundleItems ----------------------------------------------------
@@ -169,6 +218,13 @@ const {
   // a source that failed this run (absent from the map) is skipped
   const partial = buildBundleItems(bundle, { crime: resultsByFilename.crime });
   assert.strictEqual(partial.length, 1, 'skips sources that failed this run');
+
+  // Same link = same story, even when the headline shares no words.
+  const sameLink = buildBundleItems({ sources: ['a'] }, { a: { items: [
+    { title: 'Fire at market', link: 'https://x/same', pubDate: 'Wed, 16 Sep 2026 10:00:00 GMT' },
+    { title: 'Cuttack blaze', link: 'https://x/same', pubDate: 'Wed, 16 Sep 2026 09:00:00 GMT' },
+  ] } });
+  assert.strictEqual(sameLink.length, 1, 'the same link is one story even with a different title');
 
   // capped at maxItems. Titles share only one word ("story") so each item
   // scores ~0.33 similarity - genuinely distinct, none deduped.
@@ -195,6 +251,20 @@ const {
   assert.strictEqual(kept[0].title, 'Power cut in Rourkela today', 'keeps correct item');
   assert.strictEqual(filterByTitle(items, []).length, 2, 'empty filter keeps all');
   assert.strictEqual(filterByTitle(items, null).length, 2, 'missing filter keeps all');
+}
+
+// --- filterByExcludedTitle ------------------------------------------------
+// The inverse of filter: drop titles containing a word, case-insensitive.
+{
+  const items = [
+    { title: 'Anthropic IPO pricing revealed' },
+    { title: 'New model release' },
+    {},
+  ];
+  assert.strictEqual(filterByExcludedTitle(items, ['IPO']).length, 2, 'drops matching titles');
+  assert.strictEqual(filterByExcludedTitle(items, ['ipo', 'shares']).length, 2, 'matches case-insensitively');
+  assert.strictEqual(filterByExcludedTitle(items, []).length, 3, 'an empty list keeps all');
+  assert.strictEqual(filterByExcludedTitle(items, null).length, 3, 'a missing list keeps all');
 }
 
 // --- escapeText ----------------------------------------------------------
@@ -387,11 +457,99 @@ const {
   const noCo = mapFreehireJob({ title: 'Data Analytics Intern', company: '', url: 'https://x/1', posted_at: '2026-10-20T00:00:00Z' });
   assert.strictEqual(noCo.title, 'Data Analytics Intern', 'no company means no suffix');
 
+  // The API now sends url: "" and the link in apply_url - never drop those.
+  const applyOnly = mapFreehireJob({
+    title: 'Backend Developer',
+    company: 'X',
+    url: '',
+    apply_url: 'https://freehire.me/api/v1/go/x',
+    external_id: 'x:1',
+    posted_at: '2026-10-20T00:00:00Z',
+  });
+  assert.strictEqual(applyOnly.link, 'https://freehire.me/api/v1/go/x', 'falls back to apply_url');
+  assert.strictEqual(
+    mapFreehireItems({ data: [{ title: 'Backend Developer', apply_url: 'https://freehire.me/api/v1/go/x' }] }).length,
+    1,
+    'a job with only apply_url is kept'
+  );
+
   // Bad rows are dropped instead of producing empty headlines.
   const items = mapFreehireItems({ data: [job, { title: 'No link' }, { title: '', url: 'https://x/2' }] });
   assert.strictEqual(items.length, 1, 'drops rows without title or link');
   assert.strictEqual(mapFreehireItems({}).length, 0, 'empty payload gives no items');
   assert.strictEqual(mapFreehireItems(null).length, 0, 'null payload gives no items');
+  assert.throws(() => mapFreehireItems({ data: 'nope' }), /not a list/, 'a changed payload shape fails loudly');
+  assert.throws(
+    () => mapFreehireItems({ data: [{ title: 'No link' }] }),
+    /none with a title and link/,
+    'all-unusable rows fail loudly instead of shipping an empty feed'
+  );
+}
+
+// --- generic JSON job mapping --------------------------------------------
+// One mapper for any JSON job API; the field paths live in feeds.json.
+{
+  const spec = {
+    items: 'jobs',
+    title: 'title',
+    company: 'company_name',
+    link: 'url',
+    date: 'publication_date',
+    id: 'id',
+    location: 'candidate_required_location',
+  };
+  const payload = { jobs: [
+    { id: 1, title: 'Backend Engineer', company_name: 'Acme', url: 'https://x/1', publication_date: '2026-12-11T20:18:13', candidate_required_location: 'Worldwide' },
+    { id: 2, title: 'No link here' },
+  ] };
+  const items = mapJsonItems(payload, spec);
+  assert.strictEqual(items.length, 1, 'rows without a link are dropped');
+  assert.strictEqual(items[0].title, 'Backend Engineer at Acme', 'company rides in the title');
+  assert.strictEqual(items[0].link, 'https://x/1', 'the link path is used');
+  assert.strictEqual(items[0].guid, '1', 'the id path is the guid');
+  assert.strictEqual(items[0].pubDate, '2026-12-11T20:18:13', 'the date path is used');
+  assert(items[0].contentSnippet.includes('Worldwide'), 'location goes in the description');
+
+  // A root array with a leading non-job entry is handled by skip.
+  const root = [{ legal: 'notice' }, { position: 'Ops', company: 'Co', url: 'https://x/2' }];
+  const skipped = mapJsonItems(root, { skip: 1, title: 'position', company: 'company', link: 'url' });
+  assert.strictEqual(skipped.length, 1, 'skip drops the leading entry');
+  assert.strictEqual(skipped[0].title, 'Ops at Co', 'root array rows map too');
+
+  // require narrows by the source's own fields (e.g. tech categories only).
+  const mixed = { jobs: [
+    { title: 'Engineer', url: 'https://x/1', category: 'Software Development' },
+    { title: 'Salesperson', url: 'https://x/2', category: 'Sales' },
+  ] };
+  const techOnly = mapJsonItems(
+    mixed,
+    { items: 'jobs', title: 'title', link: 'url' },
+    [{ path: 'category', any: ['Software Development'] }]
+  );
+  assert.strictEqual(techOnly.length, 1, 'require keeps only matching rows');
+  assert.strictEqual(techOnly[0].title, 'Engineer', 'the matching row is kept');
+
+  assert(
+    matchesRequire({ categories: ['Full-Stack Programming'] }, [{ path: 'categories', any: ['Programming'] }]),
+    'matches an RSS category list'
+  );
+  assert(
+    !matchesRequire({ categories: ['Sales and Marketing'] }, [{ path: 'categories', any: ['Programming'] }]),
+    'rejects a non-matching category'
+  );
+  assert(
+    matchesRequire({ tags: ['python', 'devops'] }, [{ path: 'tags', any: ['DevOps'] }]),
+    'matches case-insensitively on arrays'
+  );
+  assert(matchesRequire({ x: 1 }, []), 'no rules matches everything');
+
+  assert.strictEqual(mapJsonItems(null, spec).length, 0, 'null payload gives no items');
+  assert.throws(() => mapJsonItems({ jobs: 'nope' }, spec), /not a list/, 'a changed shape fails loudly');
+  assert.throws(
+    () => mapJsonItems({ jobs: [{ title: 'No link' }] }, spec),
+    /none with a title and link/,
+    'all-unusable rows fail loudly'
+  );
 }
 
 // --- id dedupe (job postings) ---------------------------------------------
@@ -432,6 +590,7 @@ const {
     ] },
     { feed: { filename: 'rourkela-crime', title: 'Rourkela Crime' }, items: [
       mk('Same big story in Rourkela reported again', 'https://x/1', 'Mon, 20 Oct 2026 12:00:00 GMT'),
+      mk('Sundargarh police seize illegal arms', 'https://x/3', 'Mon, 20 Oct 2026 10:30:00 GMT'),
     ] },
   ];
   const categories = [
@@ -439,15 +598,35 @@ const {
   ];
   const pages = buildPages(results, categories);
   assert(pages.html.includes('PN Broadcast'), 'index page built');
+  assert(pages.html.includes('id="menuBtn"'), 'index has the manage menu button');
+  assert(pages.html.includes('id="sidePanel"'), 'index has the side panel');
+  const indexJs = fs.readFileSync(path.join(__dirname, 'assets', 'index.js'), 'utf8');
+  assert(indexJs.includes('manage.html?embed=1'), 'the side panel loads the manage page lazily');
+  assert(pages.html.includes('site.css'), 'index links the shared stylesheet');
+  assert(pages.html.includes('index.js'), 'index loads its own script');
+  assert(pages.html.includes('data-subnav="rourkela"'), 'a multi-feed category gets a drill-down subnav');
+  assert(pages.html.includes('class="cat-toggle"'), 'sections are collapsible');
+  assert(pages.html.includes('id="toggleAll"'), 'an expand/collapse-all control exists');
+  assert(pages.html.includes('data-feed="rourkela-crime"'), 'cards carry a feed id for filtering');
+  assert(pages.html.includes('chip-count'), 'sub-topic chips show their item counts');
+  assert(pages.html.includes('class="feed-sub"'), 'every feed card has a subscribe action');
+  assert(pages.html.includes('/rourkela.xml"'), 'the subscribe action holds the absolute RSS URL');
+  assert(pages.html.includes('data-goto-topic="rourkela"'), 'the drawer tree links topics');
+  assert(pages.html.includes('data-goto-feed="rourkela-crime"'), 'the drawer tree links feeds');
+  assert(pages.html.includes('dir="auto"'), 'feed text declares auto direction for RTL languages');
+  assert(
+    !buildPages([results[0]], [categories[0]]).html.includes('data-subnav'),
+    'a one-feed category gets no subnav'
+  );
   const archives = pages.archives.map((a) => a.filename);
   assert(archives.includes('category-rourkela.html'), 'rourkela archive page built');
   assert(archives.length >= 1, 'at least one archive page built');
   const rourkela = pages.archives.find((a) => a.filename === 'category-rourkela.html');
-  assert(rourkela.html.includes('All 2 stories'), 'archive counts cross-deduped items');
+  assert(rourkela.html.includes('All 3 stories'), 'archive counts cross-deduped items');
   assert(rourkela.html.includes('<title>Rourkela - all stories'), 'archive has its own title');
   assert(rourkela.html.includes('Back to PN Broadcast'), 'archive links back to the index');
   assert(pages.html.includes('category-rourkela.html'), 'index links to the archive page');
-  assert(pages.html.includes('All 2 stories'), 'index shows the all-stories link');
+  assert(pages.html.includes('All 3 stories'), 'index shows the all-stories link');
 
   // A config with no categories is allowed: every feed lands in "More"
   // rather than disappearing.
@@ -486,6 +665,55 @@ const {
     'a category with no feeds gets no archive page'
   );
 
+  // Compact feed sub-sections: a few rows visible, the rest behind a button.
+  const manyItems = Array.from({ length: 5 }, (_, i) => ({
+    title: `zeta${i} omega${i} kappa${i}`,
+    link: `https://x/${i}`,
+    pubDate: new Date().toUTCString(),
+  }));
+  const compact = buildPages(
+    [{ feed: { filename: 'many', title: 'Many' }, items: manyItems }],
+    [{ label: 'Many', slug: 'many', filenames: ['many'] }]
+  );
+  assert(compact.html.includes('class="feed-more"'), 'a feed with more than three items gets an expand button');
+  assert(compact.html.includes('data-more="2"'), 'the button counts the hidden items');
+  assert(compact.html.includes('class="feed-extra" hidden'), 'extra headlines are hidden by default');
+
+  // Hidden topics render nothing and keep their feeds off the page.
+  const hiddenTopic = buildPages(
+    [{
+      feed: { filename: 'paused-feed', title: 'Paused Feed' },
+      items: [{ title: 'Paused story', link: 'https://x/9', pubDate: new Date().toUTCString() }],
+    }],
+    [{ label: 'Paused', slug: 'paused', accent: '#607d8b', hidden: true, filenames: ['paused-feed'] }]
+  );
+  assert(!hiddenTopic.html.includes('Paused Feed'), 'a hidden topic is not rendered');
+  assert(!hiddenTopic.html.includes('Paused story'), 'a hidden topic hides its feeds');
+  assert(
+    !hiddenTopic.archives.map((a) => a.filename).includes('category-paused.html'),
+    'a hidden topic gets no archive page'
+  );
+
+  // A section whose feeds returned nothing keeps its tab with a note.
+  const emptySection = buildPages(
+    [{ feed: { filename: 'quiet', title: 'Quiet' }, items: [] }],
+    [{ label: 'Quiet', slug: 'quiet', filenames: ['quiet'] }]
+  );
+  assert(emptySection.html.includes('data-tab="quiet"'), 'an empty section keeps its tab');
+  assert(emptySection.html.includes('No items this run.'), 'an empty section says so');
+
+  // A feed that failed to fetch is named with its reason.
+  const failedSection = buildPages(
+    [],
+    [{ label: 'Broken', slug: 'broken', filenames: ['broken-feed'] }],
+    [{ filename: 'broken-feed', title: 'Broken Feed', message: 'Status code 429' }]
+  );
+  assert(failedSection.html.includes('data-tab="broken"'), 'a failed section keeps its tab');
+  assert(
+    failedSection.html.includes('[fail] Broken Feed - Status code 429'),
+    'the failed feed is named with its reason'
+  );
+
   // A category with no filenames array at all is valid config and must not
   // crash the page build.
   assert.doesNotThrow(
@@ -504,6 +732,48 @@ const {
   assert(!unsafe.html.includes('javascript:'), 'javascript: links are never rendered');
   assert(unsafe.html.includes('href="#"'), 'unsafe links fall back to #');
   assert(!unsafe.archives[0].html.includes('javascript:'), 'archive pages drop javascript: links too');
+}
+
+// --- global page dedupe ----------------------------------------------------
+// One story appears once across the topic boxes. Bundles are summaries, so
+// they still show it, and every XML feed stays complete.
+{
+  const story = (title) => ({
+    title,
+    link: `https://x/${encodeURIComponent(title)}`,
+    pubDate: 'Mon, 20 Oct 2026 10:00:00 GMT', // old: never in the hero strip
+  });
+  const shared = 'Shared big story about water supply';
+  const results = [
+    { feed: { filename: 'a', title: 'A' }, items: [story(shared), story('Alpha zeta unique')] },
+    { feed: { filename: 'b', title: 'B' }, items: [story(shared), story('Beta omega different')] },
+  ];
+  const cats = [
+    { label: 'A', slug: 'a', filenames: ['a'] },
+    { label: 'B', slug: 'b', filenames: ['b'] },
+  ];
+  const pages = buildPages(results, cats);
+  const count = (text) => pages.html.split(text).length - 1;
+  assert.strictEqual(count(shared), 1, 'a story shows in only one topic box');
+  assert.strictEqual(count('Alpha zeta unique'), 1, 'unique stories stay');
+  assert.strictEqual(count('Beta omega different'), 1, 'unique stories stay in later topics');
+
+  // A bundle is a summary: it shows the story and does not hide it from the
+  // topic card that follows.
+  const bundle = { filename: 'bundle', title: 'Bundle', sources: ['a'] };
+  const withBundle = buildPages(
+    [...results, { feed: bundle, items: [story(shared)] }],
+    [{ label: 'Breaking', slug: 'breaking', filenames: ['bundle'] }, ...cats]
+  );
+  assert.strictEqual(
+    withBundle.html.split(shared).length - 1,
+    2,
+    'the bundle summary and the topic card both show the story'
+  );
+
+  // Archive pages keep each topic's complete record.
+  const archives = pages.archives.map((a) => a.html).join('');
+  assert(archives.split(shared).length - 1 >= 1, 'archives still list the story');
 }
 
 // --- buildHero ------------------------------------------------------------
@@ -563,6 +833,17 @@ const {
   ];
   const hero2 = buildHero(dupResults);
   assert.strictEqual(hero2.length, 1, 'same story across bundles appears once');
+}
+
+// --- overlapReport ---------------------------------------------------------
+// Reports which feeds still share stories; it never changes the output.
+{
+  const report = overlapReport([
+    { feed: { filename: 'a' }, items: [{ title: 'Big Rourkela water supply story' }] },
+    { feed: { filename: 'b' }, items: [{ title: 'Rourkela water supply story update' }] },
+    { feed: { filename: 'c' }, items: [{ title: 'Completely different cricket match' }] },
+  ]);
+  assert.deepStrictEqual(report, [['a / b', 1]], 'counts the shared story across feeds');
 }
 
 // --- manage-core: slugify + splitList --------------------------------------
@@ -653,7 +934,7 @@ const {
 {
   const config = {
     feeds: [
-      { filename: 'rourkela', title: 'Rourkela News', description: 'Custom description', maxAgeDays: 30, keywords: ['Rourkela'] },
+      { filename: 'rourkela', title: 'Rourkela News', description: 'Custom description', maxAgeDays: 30, keywords: ['Rourkela'], locale: { hl: 'or-IN', gl: 'IN', ceid: 'IN:or' } },
       { filename: 'other', title: 'Other Feed', keywords: ['x'] },
     ],
     categories: [{ label: 'Rourkela', slug: 'rourkela', filenames: ['rourkela'] }],
@@ -684,11 +965,244 @@ const {
   assert.strictEqual(updated.feeds.length, 2, 'no feed is added or removed');
   assert.strictEqual(updated.categories[0].filenames[0], 'rourkela', 'section membership is untouched');
   assert.strictEqual(updated.bundles[0].sources[0], 'rourkela', 'bundle membership is untouched');
+  assert.deepStrictEqual(
+    feed.locale,
+    { hl: 'or-IN', gl: 'IN', ceid: 'IN:or' },
+    'unmanaged fields such as locale are kept'
+  );
   assert.deepStrictEqual(config.feeds[0].keywords, ['Rourkela'], 'the original config is not mutated');
   assert.throws(
     () => updateEntry(config, 'missing', fields),
     /no longer exists/,
     'an unknown feed is reported clearly'
+  );
+
+  // Switching a job feed back to keywords drops the fields tied to freehire.
+  const jobsConfig = {
+    feeds: [{ filename: 'jobs', title: 'Jobs', type: 'freehire', dedupeById: true, url: 'https://x' }],
+    categories: [],
+    bundles: [],
+  };
+  const asKeywords = updateEntry(jobsConfig, 'jobs', {
+    title: 'Jobs', kind: 'keywords', keywords: 'a', url: '',
+    maxAge: '', exclude: '', filter: '', notify: 'no', topic: '',
+  });
+  assert.strictEqual(asKeywords.feeds[0].type, undefined, 'switching to keywords drops the freehire type');
+  assert.strictEqual(asKeywords.feeds[0].dedupeById, undefined, 'switching to keywords drops id dedupe');
+}
+
+// --- manage-core: section helpers -----------------------------------------
+// The add-feed form uses these to say what a tab already holds and what the
+// tab bar will look like after the change.
+{
+  const config = {
+    feeds: [
+      { filename: 'a', title: 'Alpha Feed' },
+      { filename: 'b', title: 'Beta Feed' },
+      { filename: 'c', title: 'Gamma Feed' },
+    ],
+    categories: [
+      { label: 'One', slug: 'one', filenames: ['a', 'b'] },
+      { label: 'Two', slug: 'two', filenames: ['c'] },
+    ],
+  };
+  const info = sectionInfo(config, 'one');
+  assert.strictEqual(info.count, 2, 'section info counts its feeds');
+  assert.deepStrictEqual(info.feeds, ['Alpha Feed', 'Beta Feed'], 'section info lists feed titles');
+  assert.strictEqual(sectionInfo(config, 'missing'), null, 'unknown section gives null');
+
+  assert.deepStrictEqual(tabLabels(config), ['One', 'Two'], 'tab labels keep the config order');
+  assert.deepStrictEqual(tabLabels(config, 'Three'), ['One', 'Two', 'Three'], 'a pending section is appended');
+  assert.deepStrictEqual(tabLabels(config, ' two '), ['One', 'Two'], 'a pending duplicate is not added');
+  assert.deepStrictEqual(tabLabels(config, ''), ['One', 'Two'], 'no pending label changes nothing');
+}
+
+// --- manage-core: topic editing -------------------------------------------
+// Topics are tabs: they can be created, renamed and removed. Removing one
+// must never delete its feeds - the engine puts them under "More".
+{
+  const config = {
+    feeds: [
+      { filename: 'a', title: 'Alpha', keywords: ['x'] },
+      { filename: 'b', title: 'Beta', keywords: ['y'] },
+    ],
+    categories: [
+      { label: 'One', slug: 'one', accent: '#111111', full: false, filenames: ['a'] },
+      { label: 'Two', slug: 'two', accent: '#222222', full: false, filenames: ['b'] },
+    ],
+    bundles: [],
+  };
+
+  const created = buildSection({ label: 'Cricket', accent: '#c2185b' });
+  assert.strictEqual(created.slug, 'cricket', 'a topic id comes from its name');
+  assert.deepStrictEqual(created.filenames, [], 'a new topic starts empty');
+  assert.strictEqual(created.hidden, false, 'a topic is visible by default');
+  assert.strictEqual(buildSection({ label: 'Paused', hidden: true }).hidden, true, 'a topic can be hidden');
+  assert.throws(() => buildSection({ label: '  ' }), /Topic name is required/, 'a topic needs a name');
+  assert.throws(() => buildSection({ label: 'X', slug: 'Bad Slug' }), /lowercase letters/, 'a topic id is restricted');
+
+  const added = applySection(config, { label: 'Cricket', accent: '#c2185b' });
+  assert.strictEqual(added.categories.length, 3, 'the topic is appended');
+  assert.strictEqual(added.categories[2].slug, 'cricket', 'the new topic keeps its id');
+  assert.throws(() => applySection(config, { label: 'One' }), /already exists/, 'duplicate topic names are refused');
+  assert.throws(() => applySection(config, { label: 'Other', slug: 'one' }), /already exists/, 'duplicate topic ids are refused');
+
+  const renamed = updateSection(config, 'one', { label: 'First', accent: '#333333' });
+  assert.strictEqual(renamed.categories[0].label, 'First', 'the topic label is updated');
+  assert.strictEqual(renamed.categories[0].slug, 'one', 'the topic id stays the same');
+  assert.strictEqual(renamed.categories[0].accent, '#333333', 'the colour is updated');
+  assert.deepStrictEqual(renamed.categories[0].filenames, ['a'], 'the feeds stay in the topic');
+  assert.throws(() => updateSection(config, 'one', { label: 'Two' }), /already exists/, 'renaming onto another topic is refused');
+  assert.throws(() => updateSection(config, 'missing', { label: 'X' }), /no longer exists/, 'an unknown topic is reported');
+
+  const pausedConfig = applySection(config, { label: 'Paused', hidden: true });
+  assert(!tabLabels(pausedConfig).includes('Paused'), 'a hidden topic is not a tab');
+  assert.strictEqual(sectionInfo(pausedConfig, 'paused').hidden, true, 'section info reports a hidden topic');
+  const visibleAgain = updateSection(pausedConfig, 'paused', { label: 'Paused', hidden: false });
+  assert(tabLabels(visibleAgain).includes('Paused'), 'a hidden topic can be shown again');
+
+  const moved = moveFeedToSection(config, 'a', 'two');
+  assert.deepStrictEqual(moved.categories[0].filenames, [], 'the feed leaves its old topic');
+  assert.deepStrictEqual(moved.categories[1].filenames, ['b', 'a'], 'the feed joins the chosen topic');
+  assert.deepStrictEqual(config.categories[0].filenames, ['a'], 'the original config is not mutated');
+  assert.throws(() => moveFeedToSection(config, 'a', 'missing'), /no longer exists/, 'an unknown topic is reported');
+
+  const removed = removeSection(config, 'one');
+  assert.strictEqual(removed.categories.length, 1, 'the topic is gone');
+  assert.deepStrictEqual(removed.feeds, config.feeds, 'its feeds are kept');
+  assert.doesNotThrow(
+    () => validateConfig(removed.feeds, removed.bundles, removed.categories),
+    'the config still validates after a topic is removed'
+  );
+  const pages = buildPages(
+    [{ feed: removed.feeds[0], items: [{ title: 'Alpha story', link: 'https://x/1', pubDate: new Date().toUTCString() }] }],
+    removed.categories
+  );
+  assert(pages.html.includes('More'), 'feeds of a removed topic fall into the More section');
+}
+
+// --- manage-core: bundle editing -----------------------------------------
+// Bundles merge feeds into one RSS file. They can be created, updated,
+// moved between sections, and removed without touching their sources.
+{
+  const config = {
+    feeds: [
+      { filename: 'a', title: 'Alpha', keywords: ['x'] },
+      { filename: 'b', title: 'Beta', keywords: ['y'] },
+      { filename: 'alpha', title: 'Alpha Feed', keywords: ['z'] },
+    ],
+    categories: [
+      { label: 'One', slug: 'one', filenames: ['a'] },
+      { label: 'Two', slug: 'two', filenames: [] },
+    ],
+    bundles: [],
+  };
+  const added = applyBundle(config, {
+    title: 'Everything', description: 'All', maxItems: '50', section: 'one', sources: ['a', 'b'],
+  });
+  const bundle = added.bundles[0];
+  assert.strictEqual(bundle.filename, 'everything', 'the bundle id comes from its title');
+  assert.deepStrictEqual(bundle.sources, ['a', 'b'], 'sources are kept');
+  assert.strictEqual(bundle.maxItems, 50, 'max items is a number');
+  assert(added.categories[0].filenames.includes('everything'), 'the bundle lands in its section');
+  assert.strictEqual(config.bundles.length, 0, 'the original config is not mutated');
+
+  const moved = updateBundle(added, 'everything', {
+    title: 'Everything', description: 'All', maxItems: '', section: 'two', sources: ['a'],
+  });
+  assert.strictEqual(moved.bundles[0].filename, 'everything', 'the bundle id stays');
+  assert(!moved.categories[0].filenames.includes('everything'), 'the bundle leaves the old section');
+  assert(moved.categories[1].filenames.includes('everything'), 'the bundle joins the new section');
+  assert.strictEqual(moved.bundles[0].maxItems, undefined, 'a cleared max items is removed');
+  assert.deepStrictEqual(moved.bundles[0].sources, ['a'], 'sources are updated');
+
+  const removed = removeBundle(moved, 'everything');
+  assert.strictEqual(removed.bundles.length, 0, 'the bundle is removed');
+  assert(
+    !removed.categories.some((cat) => cat.filenames.includes('everything')),
+    'every section reference is removed'
+  );
+  assert.strictEqual(removed.feeds.length, 3, 'the source feeds stay');
+  assert.doesNotThrow(
+    () => validateConfig(removed.feeds, removed.bundles, removed.categories),
+    'the config still validates'
+  );
+
+  assert.throws(
+    () => applyBundle(config, { title: 'X', sources: [] }),
+    /at least one source/,
+    'a bundle needs a source'
+  );
+  assert.throws(
+    () => applyBundle(config, { title: '  ', sources: ['a'] }),
+    /title is required/,
+    'a bundle needs a title'
+  );
+  assert.throws(
+    () => applyBundle(config, { title: 'Alpha', sources: ['a'] }),
+    /already exists/,
+    'a bundle cannot collide with a feed id'
+  );
+
+  const archive = archiveBundle(EMPTY_ARCHIVE, bundle, 'one');
+  assert.strictEqual(archive.bundles.length, 1, 'a removed bundle is archived whole');
+  assert.deepStrictEqual(archive.bundles[0].entry, bundle, 'the whole bundle is kept');
+  assert.strictEqual(archive.bundles[0].section, 'one', 'its section is kept');
+  assert.strictEqual(removeArchivedBundle(archive, 0).bundles.length, 0, 'a restored bundle leaves the archive');
+}
+
+// --- manage-core: reordering ---------------------------------------------
+// The order of a section's list is the display order.
+{
+  const config = {
+    feeds: [],
+    categories: [{ label: 'One', slug: 'one', filenames: ['a', 'b', 'c'] }],
+    bundles: [],
+  };
+  const up = moveFeedInSection(config, 'one', 'b', -1);
+  assert.deepStrictEqual(up.categories[0].filenames, ['b', 'a', 'c'], 'an entry moves up');
+  const down = moveFeedInSection(config, 'one', 'b', 1);
+  assert.deepStrictEqual(down.categories[0].filenames, ['a', 'c', 'b'], 'an entry moves down');
+  assert.deepStrictEqual(
+    moveFeedInSection(config, 'one', 'a', -1).categories[0].filenames,
+    ['a', 'b', 'c'],
+    'moving past the top is a no-op'
+  );
+  assert.deepStrictEqual(
+    moveFeedInSection(config, 'one', 'c', 1).categories[0].filenames,
+    ['a', 'b', 'c'],
+    'moving past the bottom is a no-op'
+  );
+  assert.deepStrictEqual(config.categories[0].filenames, ['a', 'b', 'c'], 'the original config is not mutated');
+  assert.throws(() => moveFeedInSection(config, 'missing', 'a', 1), /no longer exists/, 'an unknown section is reported');
+  assert.throws(() => moveFeedInSection(config, 'one', 'zz', 1), /is not in section/, 'an unknown entry is reported');
+}
+
+// --- manage-core: archive ------------------------------------------------
+// Removed topics and feeds are kept whole in archive.json, so a later
+// restore is lossless. The engine never reads this file.
+{
+  const entry = { filename: 'gone', title: 'Gone Feed', keywords: ['x'], exclude: ['y'] };
+  let archive = archiveFeed(EMPTY_ARCHIVE, entry, 'one');
+  assert.strictEqual(archive.feeds.length, 1, 'a removed feed is archived');
+  assert.deepStrictEqual(archive.feeds[0].entry, entry, 'the whole entry is kept');
+  assert.strictEqual(archive.feeds[0].section, 'one', 'the section is kept');
+  assert.strictEqual(EMPTY_ARCHIVE.feeds.length, 0, 'the empty archive is not mutated');
+
+  archive = archiveTopic(archive, { label: 'T', slug: 't', filenames: ['gone'] });
+  assert.strictEqual(archive.topics.length, 1, 'a removed topic is archived');
+
+  const withoutFeed = removeArchivedFeed(archive, 0);
+  assert.strictEqual(withoutFeed.feeds.length, 0, 'a restored feed leaves the archive');
+  assert.strictEqual(withoutFeed.topics.length, 1, 'other archive entries stay');
+  const withoutTopic = removeArchivedTopic(withoutFeed, 0);
+  assert.strictEqual(withoutTopic.topics.length, 0, 'a restored topic leaves the archive');
+
+  const original = fs.readFileSync(path.join(__dirname, 'archive.json'), 'utf8');
+  assert.strictEqual(
+    serialize(JSON.parse(original)),
+    original,
+    'serialize reproduces archive.json byte for byte'
   );
 }
 
@@ -878,15 +1392,17 @@ const {
   assert.strictEqual(fallback, new Date(iso).toUTCString(), 'fallback matches the build time');
 
   // The page must ship the script that converts it to local time.
-  assert(pages.html.includes('time.updated-time'), 'page includes the local-time script');
-  assert(pages.html.includes('Intl.DateTimeFormat'), 'local time is formatted with Intl');
+  const siteJs = fs.readFileSync(path.join(__dirname, 'assets', 'site.js'), 'utf8');
+  assert(pages.html.includes('site.js'), 'page includes the local-time script');
+  assert(siteJs.includes('time.updated-time'), 'the script targets the build time');
+  assert(siteJs.includes('Intl.DateTimeFormat'), 'local time is formatted with Intl');
   // The formatter must follow the reader's locale and zone, not a fixed one.
   assert(
-    /new Intl\.DateTimeFormat\(undefined,/.test(pages.html),
+    /new Intl\.DateTimeFormat\(undefined,/.test(siteJs),
     'local time uses the reader default locale and timezone'
   );
   assert(
-    !/new Intl\.DateTimeFormat\('en-US'/.test(pages.html),
+    !/new Intl\.DateTimeFormat\('en-US'/.test(siteJs),
     'local time is not pinned to a single locale'
   );
 
@@ -897,11 +1413,27 @@ const {
     archive.html.includes('<time class="updated-time" datetime="'),
     'archive page has the same <time> element'
   );
-  assert(archive.html.includes('Intl.DateTimeFormat'), 'archive page includes the local-time script');
-  assert(
-    /new Intl\.DateTimeFormat\(undefined,/.test(archive.html),
-    'archive page local time uses the reader default locale and timezone'
-  );
+  assert(archive.html.includes('site.css'), 'archive page links the shared stylesheet');
+  assert(archive.html.includes('site.js'), 'archive page includes the local-time script');
+}
+
+// --- shared brand tokens stay in sync --------------------------------------
+// site.css and manage.css are deliberately standalone (one request each), so
+// every token they share must hold the same value in both.
+{
+  const readTokens = (file) => {
+    const text = fs.readFileSync(path.join(__dirname, 'assets', file), 'utf8');
+    const map = {};
+    for (const m of text.matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)) map[m[1]] = m[2].trim();
+    return map;
+  };
+  const site = readTokens('site.css');
+  const manage = readTokens('manage.css');
+  const shared = Object.keys(site).filter((key) => key in manage);
+  assert(shared.length > 10, 'the stylesheets share the brand tokens');
+  for (const key of shared) {
+    assert.strictEqual(manage[key], site[key], `token --${key} matches in both stylesheets`);
+  }
 }
 
 console.log('All tests passed.');

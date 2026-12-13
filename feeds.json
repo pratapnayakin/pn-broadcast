@@ -3,43 +3,49 @@
     {
       "label": "Breaking",
       "slug": "breaking",
-      "accent": "#c62828",
-      "full": true,
+      "accent": "#d32f2f",
       "filenames": ["rourkela-breaking", "odisha-breaking", "ai-breaking", "webdev-breaking", "jobs-breaking"]
     },
     {
       "label": "Rourkela",
       "slug": "rourkela",
       "accent": "#e86a17",
-      "full": false,
       "filenames": ["rourkela", "rourkela-crime", "rourkela-accident", "rourkela-weather", "rourkela-exams", "rourkela-govt", "rourkela-power", "rourkela-health", "satya-alert"]
     },
     {
       "label": "Odisha",
       "slug": "odisha",
-      "accent": "#2e7d32",
-      "full": false,
-      "filenames": ["odisha", "bhubaneswar-crime", "odisha-crime", "odisha-accident", "odisha-weather", "odisha-exams", "odisha-govt", "odisha-power", "odisha-health", "oshb"]
+      "accent": "#388e3c",
+      "filenames": ["odisha", "odisha-crime", "odisha-accident", "odisha-weather", "odisha-exams", "odisha-govt", "odisha-power", "odisha-health", "oshb"]
     },
     {
-      "label": "AI and WebDev",
-      "slug": "ai-and-webdev",
-      "accent": "#1565c0",
-      "full": false,
-      "filenames": ["ai-models", "ai-safety", "ai-pricing", "ai-industry", "webdev-frontend", "webdev-backend", "webdev-devops", "webdev-security"]
+      "label": "Bhubaneswar",
+      "slug": "bhubaneswar",
+      "accent": "#0097a7",
+      "filenames": ["bhubaneswar-crime"]
+    },
+    {
+      "label": "AI",
+      "slug": "ai",
+      "accent": "#ab47bc",
+      "filenames": ["ai-models", "ai-safety", "ai-pricing", "ai-industry"]
+    },
+    {
+      "label": "WebDev",
+      "slug": "webdev",
+      "accent": "#1e88e5",
+      "filenames": ["webdev-frontend", "webdev-backend", "webdev-devops", "webdev-security"]
     },
     {
       "label": "Jobs",
       "slug": "jobs",
       "accent": "#00897b",
-      "full": false,
-      "filenames": ["india-tech-jobs", "odisha-jobs"]
+      "filenames": ["india-tech-jobs", "odisha-jobs", "remote-jobs", "remotive-jobs", "remoteok-jobs"]
     },
     {
       "label": "India and World",
       "slug": "india-and-world",
-      "accent": "#6a1b9a",
-      "full": false,
+      "accent": "#607d8b",
       "filenames": ["india-breaking", "world-breaking", "bengaluru-power", "irctc-special-train"]
     }
   ],
@@ -130,7 +136,7 @@
       "title": "Odisha Crime",
       "description": "Crime and police news from across Odisha",
       "maxAgeDays": 7,
-      "url": "https://news.google.com/rss/search?q=%28%22Odisha%22%20OR%20%22Bhubaneswar%22%20OR%20%22Cuttack%22%20OR%20%22Berhampur%22%29%20%28crime%20OR%20arrest%20OR%20murder%20OR%20theft%20OR%20robbery%20OR%20smuggling%29&hl=en-IN&gl=IN&ceid=IN:en"
+      "url": "https://news.google.com/rss/search?q=%28%22Odisha%22%20OR%20%22Cuttack%22%20OR%20%22Berhampur%22%29%20%28crime%20OR%20arrest%20OR%20murder%20OR%20theft%20OR%20robbery%20OR%20smuggling%29&hl=en-IN&gl=IN&ceid=IN:en"
     },
     {
       "filename": "odisha-accident",
@@ -196,6 +202,7 @@
       "title": "AI Models",
       "description": "Model releases, benchmarks and open weights",
       "maxAgeDays": 30,
+      "titleExclude": ["IPO", "funding round", "valuation"],
       "url": "https://news.google.com/rss/search?q=%28OpenAI%20OR%20Anthropic%20OR%20%22Claude%20AI%22%20OR%20%22Google%20Gemini%22%20OR%20Llama%20OR%20Mistral%20OR%20DeepSeek%20OR%20LLM%20OR%20%22Large%20Language%20Model%22%20OR%20%22Generative%20AI%22%29%20%28release%20OR%20launch%20OR%20%22new%20model%22%20OR%20benchmark%20OR%20leaderboard%20OR%20%22open%20weights%22%20OR%20multimodal%20OR%20agentic%29%20-law%20-degree%20-cryptocurrency%20-university%20-admission%20-movie&hl=en-US&gl=US&ceid=US:en"
     },
     {
@@ -210,6 +217,7 @@
       "title": "AI Pricing",
       "description": "API cost, inference cost and price changes",
       "maxAgeDays": 60,
+      "titleExclude": ["IPO", "initial public offering"],
       "url": "https://news.google.com/rss/search?q=%28LLM%20OR%20OpenAI%20OR%20Anthropic%20OR%20%22Google%20Gemini%22%20OR%20%22Claude%20AI%22%20OR%20%22Generative%20AI%22%29%20%28pricing%20OR%20%22API%20cost%22%20OR%20%22inference%20cost%22%20OR%20%22price%20cut%22%29%20-university%20-degree%20-movie%20-cryptocurrency%20-admission&hl=en-US&gl=US&ceid=US:en"
     },
     {
@@ -266,6 +274,67 @@
       "url": "https://freehire.me/api/v1/jobs/search?limit=50&countries=IN&q=Rourkela%20OR%20Odisha&sort=posted_at&order=desc"
     },
     {
+      "filename": "remote-jobs",
+      "title": "Remote Jobs (WWR)",
+      "description": "Remote job postings worldwide from We Work Remotely",
+      "maxAgeDays": 14,
+      "require": [
+        {
+          "path": "categories",
+          "any": ["Programming", "DevOps", "Sysadmin", "Data", "Machine Learning", "Security", "Engineering", "QA"]
+        }
+      ],
+      "url": "https://weworkremotely.com/remote-jobs.rss"
+    },
+    {
+      "filename": "remotive-jobs",
+      "title": "Remotive Jobs",
+      "description": "Remote jobs worldwide from Remotive",
+      "type": "json",
+      "dedupeById": true,
+      "maxAgeDays": 14,
+      "require": [
+        {
+          "path": "category",
+          "any": ["Software Development", "Information Technology", "Data", "QA", "DevOps", "Engineering"]
+        }
+      ],
+      "url": "https://remotive.com/api/remote-jobs",
+      "json": {
+        "items": "jobs",
+        "title": "title",
+        "company": "company_name",
+        "link": "url",
+        "date": "publication_date",
+        "id": "id",
+        "location": "candidate_required_location"
+      }
+    },
+    {
+      "filename": "remoteok-jobs",
+      "title": "RemoteOK Jobs",
+      "description": "Remote tech jobs from RemoteOK",
+      "type": "json",
+      "dedupeById": true,
+      "maxAgeDays": 14,
+      "require": [
+        {
+          "path": "position",
+          "any": ["Engineer", "Developer", "DevOps", "Data", "Software", "Backend", "Frontend", "Full Stack", "Machine Learning", "Security", "QA", "Sysadmin", "SRE", "Architect", "Programmer", "Cloud", "Mobile", "iOS", "Android", "Technical"]
+        }
+      ],
+      "url": "https://remoteok.com/api",
+      "json": {
+        "skip": 1,
+        "title": "position",
+        "company": "company",
+        "link": "url",
+        "date": "date",
+        "id": "id",
+        "location": "location"
+      }
+    },
+    {
       "filename": "india-breaking",
       "title": "India Breaking News",
       "description": "Top India stories, deduplicated",
@@ -293,7 +362,7 @@
       "title": "Odisha Breaking - All Alerts",
       "description": "Every important Odisha story, merged from the category feeds",
       "maxItems": 300,
-      "sources": ["odisha", "odisha-crime", "odisha-accident", "odisha-weather", "odisha-exams", "odisha-govt", "odisha-power", "odisha-health", "odisha-jobs"]
+      "sources": ["odisha", "odisha-crime", "odisha-accident", "odisha-weather", "odisha-exams", "odisha-govt", "odisha-power", "odisha-health"]
     },
     {
       "filename": "rourkela-breaking",
@@ -322,7 +391,7 @@
       "title": "Jobs Breaking - All Alerts",
       "description": "Every job posting, merged from the job feeds",
       "maxItems": 300,
-      "sources": ["india-tech-jobs", "odisha-jobs"]
+      "sources": ["india-tech-jobs", "odisha-jobs", "remote-jobs", "remotive-jobs", "remoteok-jobs"]
     }
   ]
 }

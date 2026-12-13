@@ -96,7 +96,10 @@ export const buildFeedUrl = (entry) => {
       return t.includes(' ') ? `-"${t}"` : `-${t}`;
     }).join(' ')}`;
   }
-  const params = new URLSearchParams({ q: query, hl: 'en-IN', gl: 'IN', ceid: 'IN:en' });
+  const locale = entry.locale && typeof entry.locale === 'object'
+    ? entry.locale
+    : { hl: 'en-IN', gl: 'IN', ceid: 'IN:en' };
+  const params = new URLSearchParams({ q: query, ...locale });
   return `https://news.google.com/rss/search?${params}`;
 };
 
@@ -111,12 +114,271 @@ export const updateEntry = (config, filename, fields) => {
   if (index === -1) throw new Error(`Feed "${filename}" no longer exists. Reload the feeds.`);
   const existing = cfg.feeds[index];
   const entry = buildEntry({ ...fields, title: existing.title });
+  // Keep fields the form does not manage (e.g. locale), but never keep a
+  // setting the form explicitly turned off.
+  const next = { ...existing, ...entry };
+  const managed = ['url', 'keywords', 'exclude', 'filter', 'maxAgeDays', 'notify', 'topic', 'type', 'dedupeById'];
+  for (const key of managed) {
+    if (!(key in entry)) delete next[key];
+  }
   cfg.feeds[index] = {
-    ...entry,
+    ...next,
     filename: existing.filename,
     title: existing.title,
     description: existing.description ?? existing.title,
   };
+  return cfg;
+};
+
+/**
+ * Builds a site section from the form values. The id becomes the archive
+ * page name (category-<id>.html), so it is restricted to safe characters.
+ */
+export const buildSection = (fields) => {
+  const label = String(fields.label ?? '').trim();
+  if (!label) throw new Error('Topic name is required.');
+  const slug = String(fields.slug ?? '').trim().toLowerCase() || slugify(label);
+  if (!/^[a-z0-9-]+$/.test(slug)) {
+    throw new Error('Topic id can use lowercase letters, numbers and dashes only.');
+  }
+  return {
+    label,
+    slug,
+    accent: fields.accent || '#607d8b',
+    hidden: fields.hidden === true,
+    filenames: [],
+  };
+};
+
+/** Adds a section to a copy of the config. */
+export const applySection = (config, fields) => {
+  const cfg = structuredClone(config);
+  cfg.categories ??= [];
+  const section = buildSection(fields);
+  if (cfg.categories.some((cat) => cat.slug === section.slug)) {
+    throw new Error(`A topic with id "${section.slug}" already exists.`);
+  }
+  if (cfg.categories.some((cat) => cat.label.trim().toLowerCase() === section.label.toLowerCase())) {
+    throw new Error(`A topic called "${section.label}" already exists.`);
+  }
+  cfg.categories.push(section);
+  return cfg;
+};
+
+/** Updates an existing section's label, colour and width; its id and feeds stay. */
+export const updateSection = (config, slug, fields) => {
+  const cfg = structuredClone(config);
+  const index = (cfg.categories ?? []).findIndex((cat) => cat.slug === slug);
+  if (index === -1) throw new Error(`Topic "${slug}" no longer exists. Reload the feeds.`);
+  const existing = cfg.categories[index];
+  const section = buildSection({ ...fields, slug: existing.slug });
+  if (cfg.categories.some((cat) => cat.slug !== slug && cat.label.trim().toLowerCase() === section.label.toLowerCase())) {
+    throw new Error(`A topic called "${section.label}" already exists.`);
+  }
+  cfg.categories[index] = { ...section, filenames: existing.filenames ?? [] };
+  return cfg;
+};
+
+/**
+ * An empty archive document. The archive keeps removed topics and feeds (the
+ * whole entry, so a restore is lossless) in a tracked file the engine never
+ * reads - nothing in it is fetched.
+ */
+export const EMPTY_ARCHIVE = { topics: [], feeds: [], bundles: [] };
+
+/** Adds a removed feed and the section it lived in to a copy of the archive. */
+export const archiveFeed = (archive, entry, sectionSlug) => {
+  const next = structuredClone(archive ?? EMPTY_ARCHIVE);
+  next.feeds ??= [];
+  next.feeds.push({ section: sectionSlug || '', entry: structuredClone(entry) });
+  return next;
+};
+
+/** Adds a removed bundle and the section it lived in to a copy of the archive. */
+export const archiveBundle = (archive, entry, sectionSlug) => {
+  const next = structuredClone(archive ?? EMPTY_ARCHIVE);
+  next.bundles ??= [];
+  next.bundles.push({ section: sectionSlug || '', entry: structuredClone(entry) });
+  return next;
+};
+
+/** Adds a removed topic to a copy of the archive. */
+export const archiveTopic = (archive, topic) => {
+  const next = structuredClone(archive ?? EMPTY_ARCHIVE);
+  next.topics ??= [];
+  next.topics.push(structuredClone(topic));
+  return next;
+};
+
+/** Drops one archived topic by position (after restoring it). */
+export const removeArchivedTopic = (archive, index) => {
+  const next = structuredClone(archive ?? EMPTY_ARCHIVE);
+  next.topics = (next.topics ?? []).filter((_, i) => i !== index);
+  return next;
+};
+
+/** Drops one archived feed by position (after restoring it). */
+export const removeArchivedFeed = (archive, index) => {
+  const next = structuredClone(archive ?? EMPTY_ARCHIVE);
+  next.feeds = (next.feeds ?? []).filter((_, i) => i !== index);
+  return next;
+};
+
+/** Drops one archived bundle by position (after restoring it). */
+export const removeArchivedBundle = (archive, index) => {
+  const next = structuredClone(archive ?? EMPTY_ARCHIVE);
+  next.bundles = (next.bundles ?? []).filter((_, i) => i !== index);
+  return next;
+};
+
+/**
+ * Moves a feed into one section, removing it from every other section first,
+ * so a feed left under "More" can be placed again.
+ */
+export const moveFeedToSection = (config, filename, slug) => {
+  const cfg = structuredClone(config);
+  const target = (cfg.categories ?? []).find((cat) => cat.slug === slug);
+  if (!target) throw new Error(`Section "${slug}" no longer exists. Reload the feeds.`);
+  for (const cat of cfg.categories ?? []) {
+    cat.filenames = (cat.filenames ?? []).filter((name) => name !== filename);
+  }
+  target.filenames ??= [];
+  if (!target.filenames.includes(filename)) target.filenames.push(filename);
+  return cfg;
+};
+
+/**
+ * Moves an entry one place up or down inside a section's list. That list is
+ * the display order. Returns a new config; moving past either end is a no-op.
+ */
+export const moveFeedInSection = (config, slug, filename, delta) => {
+  const cfg = structuredClone(config);
+  const cat = (cfg.categories ?? []).find((c) => c.slug === slug);
+  if (!cat) throw new Error(`Section "${slug}" no longer exists. Reload the feeds.`);
+  const list = cat.filenames ?? [];
+  const index = list.indexOf(filename);
+  if (index === -1) throw new Error(`"${filename}" is not in section "${slug}".`);
+  const target = index + delta;
+  if (target < 0 || target >= list.length) return cfg;
+  [list[target], list[index]] = [list[index], list[target]];
+  cat.filenames = list;
+  return cfg;
+};
+
+/**
+ * Removes a section. Its feeds are NOT removed: they stay in the feed list
+ * and appear under "More" on the site until they are put in another section.
+ */
+export const removeSection = (config, slug) => {
+  const cfg = structuredClone(config);
+  cfg.categories = (cfg.categories ?? []).filter((cat) => cat.slug !== slug);
+  return cfg;
+};
+
+/**
+ * What one site section holds: its label, feed count and feed titles.
+ * Returns null for an unknown slug. Used to help decide whether a new feed
+ * belongs in an existing tab or needs a new one.
+ */
+export const sectionInfo = (config, slug) => {
+  const cat = (config.categories ?? []).find((c) => c.slug === slug);
+  if (!cat) return null;
+  const feeds = (cat.filenames ?? [])
+    .map((name) => (config.feeds ?? []).find((feed) => feed.filename === name))
+    .filter(Boolean)
+    .map((feed) => feed.title || feed.filename);
+  return {
+    label: cat.label,
+    slug: cat.slug,
+    count: (cat.filenames ?? []).length,
+    feeds,
+    hidden: !!cat.hidden,
+  };
+};
+
+/**
+ * The tab labels in order, with a pending new section appended (only when
+ * one is being created). Lets the form show the tab bar before saving.
+ */
+export const tabLabels = (config, pendingLabel) => {
+  const labels = (config.categories ?? [])
+    .filter((cat) => !cat.hidden)
+    .map((cat) => cat.label);
+  const pending = String(pendingLabel || '').trim();
+  if (pending && !labels.some((label) => label.toLowerCase() === pending.toLowerCase())) {
+    labels.push(pending);
+  }
+  return labels;
+};
+
+/** Builds a bundle from the form values. Its id comes from the title. */
+export const buildBundle = (fields) => {
+  const title = String(fields.title ?? '').trim();
+  if (!title) throw new Error('Bundle title is required.');
+  const sources = Array.isArray(fields.sources) ? fields.sources.filter(Boolean) : [];
+  if (!sources.length) throw new Error('Pick at least one source feed.');
+  const bundle = {
+    title,
+    description: String(fields.description ?? '').trim() || title,
+    sources,
+  };
+  const maxItems = parseInt(fields.maxItems, 10);
+  if (!Number.isNaN(maxItems) && maxItems > 0) bundle.maxItems = maxItems;
+  return bundle;
+};
+
+/** Places a bundle in one section, removing it from every other. */
+const placeBundle = (cfg, filename, slug) => {
+  for (const cat of cfg.categories ?? []) {
+    cat.filenames = (cat.filenames ?? []).filter((name) => name !== filename);
+  }
+  if (!slug) return;
+  const target = (cfg.categories ?? []).find((cat) => cat.slug === slug);
+  if (!target) throw new Error(`Section "${slug}" no longer exists. Reload the feeds.`);
+  target.filenames ??= [];
+  if (!target.filenames.includes(filename)) target.filenames.push(filename);
+};
+
+/** Adds a bundle to a copy of the config, placed in the chosen section. */
+export const applyBundle = (config, fields) => {
+  const cfg = structuredClone(config);
+  cfg.bundles ??= [];
+  const bundle = buildBundle(fields);
+  const filename = slugify(bundle.title);
+  if (!filename) throw new Error('That bundle title has no usable letters.');
+  if (cfg.bundles.some((b) => b.filename === filename)) {
+    throw new Error(`A bundle with id "${filename}" already exists.`);
+  }
+  if ((cfg.feeds ?? []).some((f) => f.filename === filename)) {
+    throw new Error(`A feed with id "${filename}" already exists.`);
+  }
+  cfg.bundles.push({ filename, ...bundle });
+  placeBundle(cfg, filename, fields.section);
+  return cfg;
+};
+
+/** Updates a bundle in place; its id stays, its section can move. */
+export const updateBundle = (config, filename, fields) => {
+  const cfg = structuredClone(config);
+  const index = (cfg.bundles ?? []).findIndex((b) => b.filename === filename);
+  if (index === -1) throw new Error(`Bundle "${filename}" no longer exists. Reload the feeds.`);
+  const existing = cfg.bundles[index];
+  const bundle = buildBundle(fields);
+  const next = { ...existing, ...bundle, filename: existing.filename };
+  // A cleared max-items field means "use the engine default", not a stale value.
+  if (!('maxItems' in bundle)) delete next.maxItems;
+  cfg.bundles[index] = next;
+  placeBundle(cfg, filename, fields.section);
+  return cfg;
+};
+
+/** Removes a bundle and every section reference to it. Source feeds stay. */
+export const removeBundle = (config, filename) => {
+  const cfg = structuredClone(config);
+  cfg.bundles = (cfg.bundles ?? []).filter((b) => b.filename !== filename);
+  for (const cat of cfg.categories ?? []) {
+    cat.filenames = (cat.filenames ?? []).filter((name) => name !== filename);
+  }
   return cfg;
 };
 
