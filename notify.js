@@ -25,6 +25,7 @@ const STATE_FILE = path.join(__dirname, '.notify-state.json');
 const NTFY_BASE = 'https://ntfy.sh';
 const TOPIC_PREFIX = 'pn-broadcast-';
 const MAX_PER_FEED_PER_RUN = 5;
+const NTFY_TIMEOUT_MS = 10000;
 
 /** Loads feeds.json. */
 function loadConfig() {
@@ -53,13 +54,14 @@ function freshItems(items, seen) {
 /** POSTs one headline to an ntfy.sh topic. */
 async function postToNtfy(topic, feedTitle, item) {
   const body = `${item.title}\n\n${item.link}`;
-  const res = await fetch(`${NTFY_BASE}/${topic}`, {
+  const res = await fetch(`${NTFY_BASE}/${encodeURIComponent(topic)}`, {
     method: 'POST',
     body,
     headers: {
       Title: feedTitle,
       Priority: 'default',
     },
+    signal: AbortSignal.timeout(NTFY_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`ntfy ${topic} returned ${res.status}`);
 }

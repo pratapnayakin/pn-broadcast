@@ -115,7 +115,7 @@ how feeds are added without editing JSON.
 | `assets/manage.js` | The manage page browser code: DOM wiring and the GitHub API calls. Copied to `public/manage.js`. |
 | `assets/manage-core.js` | The manage page's pure logic (build a feed entry, apply it to a config, write it back). Unit tested by `test.js`. |
 | `assets/package.json` | Marks `assets/` as ES modules for Node, so `test.js` can `require()` the core module. Not published. |
-| `dedup.js` | The whole engine: fetch, dedupe, write XML + HTML. ~1000 lines, commented. |
+| `dedup.js` | The whole engine: fetch, dedupe, write XML + HTML. ~1200 lines, commented. |
 | `.github/workflows/update.yml` | The automation: runs the script and deploys to Pages. |
 | `.github/workflows/tick.yml` | The metronome: keeps the 30-minute refresh on a fixed grid. |
 | `notify.js` | Push notifications: finds new items since the last run and posts them to ntfy.sh. |
@@ -132,7 +132,7 @@ how feeds are added without editing JSON.
 ## Requirements
 
 Requirements:
-- Node.js 18+ and npm (only for running locally; GitHub Actions provides its own Node 22)
+- Node.js 20.19+, 22.13+ or 24+ and npm (only for running locally; GitHub Actions provides its own Node 22)
 - Git and a GitHub account
 - A **public** repository (GitHub Pages is free for public repos)
 - Nothing else. Google News RSS is free and needs no authentication or API key.
@@ -740,7 +740,7 @@ Read this section honestly - these are the edges of the system.
   hiccup, bad query) is logged as `[fail]` in the Actions log and skipped;
   the deploy proceeds and that feed is simply missing from the site until the
   next successful run. Check the log if a feed vanishes.
-- **Fetch guard with retry.** Each feed has 15s timeout + 2 retries with backoff. 24 feeds fetched sequentially take ~15-30 seconds per run. A feed that still fails is skipped for that run.
+- **Fetch guard with retry.** Each feed has 15s timeout + 2 retries with backoff. 33 feeds fetched sequentially take ~15-30 seconds per run. A feed that still fails is skipped for that run.
 
 ### Operational notes
 

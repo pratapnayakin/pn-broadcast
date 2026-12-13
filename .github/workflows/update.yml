@@ -3,7 +3,7 @@ name: Update News Feed
 # The site builder. It is normally triggered by the Feed Tick workflow on a
 # fixed grid, because GitHub's own cron scheduler backs up by hours on public
 # repos. The schedule trigger below is only a rare backstop; the cron here
-# is hourly at an off-minute so it never collides with the grid.
+# runs every 6 hours at an off-minute so it never collides with the grid.
 #
 # To change the refresh rate, edit INTERVAL_MINUTES in tick.yml.
 
@@ -13,21 +13,16 @@ on:
   schedule:
     - cron: '23 */6 * * *'
   workflow_dispatch:
-    inputs:
-      mode:
-        description: 'Internal. work builds the site, tick advances the grid.'
-        required: false
-        default: 'work'
-        type: string
 
 permissions:
   contents: read
   pages: write
   id-token: write
 
+# Never cancel a deployment in flight - a queued run waits its turn instead.
 concurrency:
   group: 'pages'
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # Lint and tests run as their own job, in parallel with the build. An
@@ -38,10 +33,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: 'npm'
@@ -63,10 +58,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: 'npm'
@@ -81,7 +76,7 @@ jobs:
         run: node dedup.js
 
       - name: Restore notify state
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .notify-state.json
           key: notify-state-${{ github.run_id }}
@@ -93,20 +88,20 @@ jobs:
         continue-on-error: true
 
       - name: Save notify state
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .notify-state.json
           key: notify-state-${{ github.run_id }}
         continue-on-error: true
 
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           path: './public'
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

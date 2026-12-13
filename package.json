@@ -1,6 +1,7 @@
 {
   "name": "feeds-dedup",
   "version": "1.0.0",
+  "private": true,
   "description": "Fetches RSS feeds, removes near-duplicate headlines, and publishes clean feeds plus a readable index page.",
   "main": "dedup.js",
   "scripts": {

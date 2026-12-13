@@ -3,7 +3,7 @@ name: Feed Tick
 # The metronome. GitHub's own cron scheduler backs up by hours on public
 # repos, so this workflow is NOT driven by cron for pacing. A tick run waits
 # on a fixed grid, then dispatches:
-#   1. update.yml (mode=work) - builds and deploys the site
+#   1. update.yml - builds and deploys the site
 #   2. tick.yml  (mode=tick)  - keeps the next slot alive
 #
 # The schedule trigger is a dead-man's switch only. If the tick chain ever
@@ -67,7 +67,7 @@ jobs:
           gh api --method POST \
             "repos/${GH_REPO}/actions/workflows/update.yml/dispatches" \
             --input - <<'JSON'
-          {"ref":"main","inputs":{"mode":"work"}}
+          {"ref":"main"}
           JSON
 
           # 2. Then the next tick, which keeps the grid alive.
@@ -127,6 +127,6 @@ jobs:
           gh api --method POST \
             "repos/${GH_REPO}/actions/workflows/update.yml/dispatches" \
             --input - <<'JSON'
-          {"ref":"main","inputs":{"mode":"work"}}
+          {"ref":"main"}
           JSON
           echo "Revived."
