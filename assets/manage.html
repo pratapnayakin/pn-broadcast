@@ -18,13 +18,13 @@
       <div class="toolbar-row">
         <div class="grow">
           <label for="token">Personal access token</label>
-          <input type="password" id="token" placeholder="github_pat_..." autocomplete="off">
+          <input type="password" id="token" placeholder="github_pat_..." autocomplete="off" title="Fine-grained GitHub token for this repository (Contents and Pull requests: read and write)">
         </div>
         <div>
           <label for="branch">Branch</label>
-          <input type="text" id="branch" value="main">
+          <input type="text" id="branch" value="main" title="Branch to read feeds.json from and target with the pull request">
         </div>
-        <button class="primary" id="connect">Load feeds</button>
+        <button class="primary" id="connect" title="Load feeds.json and archive.json from GitHub">Load feeds</button>
         <button id="forgetToken" title="Remove the saved token from this browser">Forget token</button>
       </div>
       <p class="hint">
@@ -41,17 +41,17 @@
           <h2>Topics and feeds</h2>
           <span class="sub small" id="repoLabel"></span>
         </div>
-        <input type="search" id="feedSearch" placeholder="Search feeds..." aria-label="Search feeds">
-        <button class="primary block" id="addFeedBtn">+ Add feed</button>
-        <button class="block" id="addTopicBtn">+ Add topic</button>
-        <button class="block" id="addBundleBtn">+ Add bundle</button>
+        <input type="search" id="feedSearch" placeholder="Search feeds..." aria-label="Search feeds" title="Filter topics, feeds and bundles">
+        <button class="primary block" id="addFeedBtn" title="Add a new RSS source">+ Add feed</button>
+        <button class="block" id="addTopicBtn" title="Create a new site section (tab)">+ Add topic</button>
+        <button class="block" id="addBundleBtn" title="Merge several feeds into one RSS file">+ Add bundle</button>
         <div class="tree" id="feedRows" role="group" aria-label="Feeds"></div>
         <div class="actions">
-          <button id="editBtn" disabled>Edit selected</button>
-          <button id="removeBtn" disabled>Remove selected</button>
-          <button id="moveUp" disabled>Move up</button>
-          <button id="moveDown" disabled>Move down</button>
-          <button id="undoRemove" style="display:none">Undo last remove</button>
+          <button id="editBtn" disabled title="Edit the selected topic, feed or bundle">Edit selected</button>
+          <button id="removeBtn" disabled title="Remove the selection; it is kept in archive.json">Remove selected</button>
+          <button id="moveUp" disabled title="Move the selection up in its section">Move up</button>
+          <button id="moveDown" disabled title="Move the selection down in its section">Move down</button>
+          <button id="undoRemove" style="display:none" title="Put back the last removed entry">Undo last remove</button>
         </div>
         <div class="msg" id="removeMsg" aria-live="polite"></div>
       </aside>
@@ -85,11 +85,11 @@
         <div class="row">
           <div>
             <label for="section">Section on the site</label>
-            <select id="section"></select>
+            <select id="section" title="The tab this feed belongs to"></select>
           </div>
           <div>
             <label for="bundle">Also add to bundle</label>
-            <select id="bundle"></select>
+            <select id="bundle" title="Also merge this feed into a bundle"></select>
           </div>
         </div>
         <p class="hint" id="sectionHint"></p>
@@ -121,7 +121,7 @@
         <input type="text" id="filter" placeholder="Rourkela, Raurkela">
         <p class="hint">Use this when a source is broad but you want one place only. Comma separated.</p>
         <label for="notify">Push to phone</label>
-        <select id="notify">
+        <select id="notify" title="Push new headlines to ntfy.sh">
           <option value="no">No</option>
           <option value="yes">Yes - and show a topic name</option>
         </select>
@@ -137,7 +137,7 @@
           <div class="row">
             <div>
               <label for="sectionSlug">Topic id (used in URLs)</label>
-              <input type="text" id="sectionSlug" placeholder="cricket">
+              <input type="text" id="sectionSlug" placeholder="cricket" title="Becomes category-<id>.html; it cannot change later">
             </div>
             <div>
               <label for="sectionAccent">Colour</label>
@@ -146,7 +146,7 @@
           </div>
           <p class="hint">The id becomes <code>category-&lt;id&gt;.html</code>. It cannot change once the topic exists.</p>
           <label for="sectionHidden">Visibility</label>
-          <select id="sectionHidden">
+          <select id="sectionHidden" title="Keep the topic in feeds.json but hide it from the site">
             <option value="no">Visible - shown as a tab</option>
             <option value="yes">Hidden - kept in the config, not on the site</option>
           </select>
@@ -164,7 +164,7 @@
             </div>
             <div>
               <label for="bundleSection">Section on the site</label>
-              <select id="bundleSection"></select>
+              <select id="bundleSection" title="The tab the bundle appears in"></select>
             </div>
           </div>
           <label>Source feeds</label>
@@ -172,10 +172,10 @@
           <p class="hint">The bundle merges these feeds into one RSS file, rebuilt on every run.</p>
         </div>
         <div class="actions">
-          <button class="primary" id="save">Create pull request</button>
-          <button id="preview">Preview change</button>
-          <button id="cancelEdit" style="display:none">Cancel edit</button>
-          <button id="reset" style="display:none">Start a new pull request</button>
+          <button class="primary" id="save" title="Open or update the pull request with this change">Create pull request</button>
+          <button id="preview" title="Show the resulting files without saving">Preview change</button>
+          <button id="cancelEdit" style="display:none" title="Leave edit mode">Cancel edit</button>
+          <button id="reset" style="display:none" title="Forget the open pull request and reload the config">Start a new pull request</button>
         </div>
         <div class="msg" id="saveMsg" aria-live="polite"></div>
       </section>

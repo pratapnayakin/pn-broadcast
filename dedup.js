@@ -577,7 +577,7 @@ function renderFeedCard(result) {
       return `
           <li${extra ? ' class="feed-extra" hidden' : ''}>
             <a class="headline" dir="auto" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
-            ${meta ? `<span class="meta" dir="auto">${escapeText(meta)}</span>` : ''}
+            ${meta ? `<span class="meta" dir="auto" title="${escapeText(pub)}">${escapeText(meta)}</span>` : ''}
           </li>`;
     })
     .join('');
@@ -590,11 +590,11 @@ function renderFeedCard(result) {
         <section class="feed" data-feed="${escapeText(feed.filename)}">
           <div class="feed-head">
             <h3 dir="auto">
-              <a href="${escapeText(feed.filename)}.xml">${escapeText(feed.title)}</a>
+              <a href="${escapeText(feed.filename)}.xml" title="Open the raw RSS feed">${escapeText(feed.title)}</a>
             </h3>
             <span class="feed-actions">
-              <span class="count">${shown.length} of ${result.total ?? result.items.length} unique</span>
-              <button type="button" class="feed-sub" data-url="${escapeText(SITE_URL)}/${escapeText(feed.filename)}.xml" aria-label="Copy the RSS link for ${escapeText(feed.title)}">RSS</button>
+              <span class="count" title="Headlines shown here vs unique stories in this feed">${shown.length} of ${result.total ?? result.items.length} unique</span>
+              <button type="button" class="feed-sub" data-url="${escapeText(SITE_URL)}/${escapeText(feed.filename)}.xml" aria-label="Copy the RSS link for ${escapeText(feed.title)}" title="Copy this feed's RSS URL">RSS</button>
             </span>
           </div>
           <p class="desc" dir="auto">${escapeText(feed.description)}</p>
@@ -641,7 +641,7 @@ function renderCategory(cat, results, totalItems, emptyNote, failed = []) {
   const cards = nonEmpty.map((r) => renderFeedCard(r)).join('\n');
   const slug = escapeText(cat.slug);
   const allLink = totalItems
-    ? `<a class="all-link" href="category-${slug}.html">All ${totalItems} stories</a>`
+    ? `<a class="all-link" href="category-${slug}.html" title="Open the full archive for this topic">All ${totalItems} stories</a>`
     : '';
   const failRows = failed
     .map((f) => `<p class="feed-fail">[fail] ${escapeText(f.title)} - ${escapeText(f.message)}</p>`)
@@ -657,7 +657,7 @@ function renderCategory(cat, results, totalItems, emptyNote, failed = []) {
       <section class="category" id="cat-${slug}" data-cat="${slug}" style="--cat:${escapeText(cat.accent)}">
         <div class="cat-head">
           <h2 dir="auto">
-            <button type="button" class="cat-toggle" aria-expanded="true" aria-controls="cat-body-${slug}">
+            <button type="button" class="cat-toggle" aria-expanded="true" aria-controls="cat-body-${slug}" title="Show or hide this topic">
               <span class="chevron" aria-hidden="true"></span>${escapeText(cat.label)}
             </button>
           </h2>
@@ -701,7 +701,7 @@ function renderTabs(cats) {
       const attrs = t.accent
         ? ` style="--cat:${escapeText(t.accent)}"`
         : ' class="tab-all"';
-      return `<a href="#${t.slug === 'all' ? 'top' : `cat-${escapeText(t.slug)}`}" data-tab="${escapeText(t.slug)}" dir="auto"${attrs}><span class="tab-dot"></span>${escapeText(t.label)}</a>`;
+      return `<a href="#${t.slug === 'all' ? 'top' : `cat-${escapeText(t.slug)}`}" data-tab="${escapeText(t.slug)}" dir="auto"${attrs} title="Show ${escapeText(t.label)}"><span class="tab-dot"></span>${escapeText(t.label)}</a>`;
     })
     .join('\n          ');
   return `
@@ -824,7 +824,7 @@ function buildArchiveHtml(cat, items) {
       return `
           <li>
             <a class="headline" dir="auto" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
-            ${meta ? `<span class="meta" dir="auto">${escapeText(meta)}</span>` : ''}
+            ${meta ? `<span class="meta" dir="auto" title="${escapeText(pub)}">${escapeText(meta)}</span>` : ''}
           </li>`;
     })
     .join('');
@@ -847,8 +847,8 @@ function buildArchiveHtml(cat, items) {
       <h1 class="brand" dir="auto">${escapeText(cat.label)}</h1>
       <p class="tagline">All ${items.length} stories, deduplicated. Updated ${updated}.</p>
       <div class="mast-row">
-        <a class="all-link" href="./">Back to PN Broadcast</a>
-        <a class="subscribe" href="feeds.opml">Subscribe to all feeds</a>
+        <a class="all-link" href="./" title="Back to the front page">Back to PN Broadcast</a>
+        <a class="subscribe" href="feeds.opml" title="Import every feed into your reader (OPML)">Subscribe to all feeds</a>
       </div>
     </header>
     <main class="archive">
@@ -873,7 +873,7 @@ function buildArchiveHtml(cat, items) {
       return `
           <li>
             <a class="hero-headline" dir="auto" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
-            ${meta ? `<span class="meta" dir="auto">${escapeText(meta)}</span>` : ''}
+            ${meta ? `<span class="meta" dir="auto" title="${escapeText(pub)}">${escapeText(meta)}</span>` : ''}
           </li>`;
     })
     .join('');
@@ -997,7 +997,7 @@ function buildPages(results, categories, failures = []) {
           <svg class="brand-mark" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#e86a17"/><circle cx="10" cy="22" r="3" fill="#fff"/><path d="M6 14a10 10 0 0 1 10 10" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M6 7a17 17 0 0 1 17 17" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
           PN Broadcast
         </h1>
-        <button class="menu-btn" id="menuBtn" aria-label="Open the feed manager" aria-expanded="false" aria-controls="sidePanel">
+        <button class="menu-btn" id="menuBtn" aria-label="Open the feed manager" aria-expanded="false" aria-controls="sidePanel" title="Open the menu">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
           Manage
         </button>
@@ -1005,7 +1005,7 @@ function buildPages(results, categories, failures = []) {
       <p class="tagline">Same story, many publishers - one headline.</p>
       <div class="mast-row">
         <span class="updated"><span class="live-dot" aria-hidden="true"></span>Updated ${updated}</span>
-        <a class="subscribe" href="feeds.opml">Subscribe to all feeds</a>
+        <a class="subscribe" href="feeds.opml" title="Import every feed into your reader (OPML)">Subscribe to all feeds</a>
       </div>
     </header>
     <main>
@@ -1019,7 +1019,7 @@ function buildPages(results, categories, failures = []) {
   <aside class="drawer" id="sidePanel" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true">
     <div class="drawer-head">
       <h2 id="drawerTitle">Topics and tools</h2>
-      <button class="drawer-close" id="drawerClose" aria-label="Close the menu">Close</button>
+      <button class="drawer-close" id="drawerClose" aria-label="Close the menu" title="Close the menu">Close</button>
     </div>
     <p class="drawer-hint">Jump to a topic or feed, or manage the list. Changes open a pull request you review and merge on GitHub.</p>
     <details class="drawer-browse">
