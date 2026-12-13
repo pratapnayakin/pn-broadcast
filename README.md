@@ -45,7 +45,7 @@ Why these building blocks:
 | What | URL |
 |---|---|
 | Index page (open in a browser - lists every feed and its URL) | https://pratapnayakin.github.io/pn-broadcast/ |
-| Manage page (add/remove feeds from the browser, no JSON editing) | https://pratapnayakin.github.io/pn-broadcast/manage.html |
+| Manage page (add, edit or remove feeds, topics and bundles from the browser) | https://pratapnayakin.github.io/pn-broadcast/manage.html |
 | One-click subscribe (OPML - import into any reader) | https://pratapnayakin.github.io/pn-broadcast/feeds.opml |
 | Odisha Breaking (merged bundle - one link for all Odisha alerts) | https://pratapnayakin.github.io/pn-broadcast/odisha-breaking.xml |
 | Rourkela Breaking (merged bundle - one link for all Rourkela alerts) | https://pratapnayakin.github.io/pn-broadcast/rourkela-breaking.xml |
@@ -88,9 +88,11 @@ GitHub Actions (30-minute tick, or on every push, or manual)
         |-- 6. writes public/index.html      (readable index - top 10 per feed, relative time, fresh-only top stories, tab bar)
         |-- 7. writes public/category-*.html (one archive page per category, every story)
         |-- 8. writes public/feeds.opml      (one-click subscribe list)
-        |-- 9. copies public/manage.html     (the add/remove feed form)
-        |-- 10. copies public/manage.js      (the manage page script)
-        |-- 11. copies public/manage-core.js (the manage page logic, unit tested)
+        |-- 9. copies public/manage.html     (the manage UI)
+        |-- 10. copies public/manage.css     (its styles)
+        |-- 11. copies public/manage.js      (the manage page script)
+        |-- 12. copies public/manage-core.js (the manage page logic, unit tested)
+        |-- 13. copies public/site.css, site.js, index.js and favicon-32.png
         |
         v
 upload-pages-artifact --> deploy-pages
@@ -113,7 +115,7 @@ how feeds are added without editing JSON.
 | File | Purpose |
 |---|---|
 | `feeds.json` | **The config.** Feeds (keywords or full URLs), optional bundles, and the category list. Edited by hand or through the manage page. |
-| `archive.json` | Removed topics and feeds, kept whole so the manage page can restore them. The engine never reads it - nothing in it is fetched. |
+| `archive.json` | Removed topics, feeds and bundles, kept whole so the manage page can restore them. The engine never reads it - nothing in it is fetched. |
 | `assets/manage.html` | The manage page markup. Copied to `public/manage.html` on every build. |
 | `assets/manage.css` | Styles for the manage page. Copied to `public/manage.css`. |
 | `assets/site.css` | Shared styles for the index and archive pages. Copied to `public/site.css`. |
@@ -122,7 +124,7 @@ how feeds are added without editing JSON.
 | `assets/manage.js` | The manage page browser code: DOM wiring and the GitHub API calls. Copied to `public/manage.js`. |
 | `assets/manage-core.js` | The manage page's pure logic (build feed, topic and bundle entries, apply them to a config, write it back). Unit tested by `test.js`. |
 | `assets/package.json` | Marks `assets/` as ES modules for Node, so `test.js` can `require()` the core module. Not published. |
-| `dedup.js` | The whole engine: fetch, dedupe, write XML + HTML. ~1200 lines, commented. |
+| `dedup.js` | The whole engine: fetch, dedupe, write XML + HTML. ~1400 lines, commented. |
 | `.github/workflows/update.yml` | The automation: runs the script and deploys to Pages. |
 | `.github/workflows/tick.yml` | The metronome: keeps the 30-minute refresh on a fixed grid. |
 | `notify.js` | Push notifications: finds new items since the last run and posts them to ntfy.sh. |
@@ -177,8 +179,9 @@ deployed.
 
 ## Configuring feeds (`feeds.json`)
 
-Every feed is an object with four fields, plus optional `exclude` and
-`filter` lists. Two ways to define the source:
+Every feed is an object with a few required fields (`filename`, `title`,
+`description`, and `keywords` or `url`) plus optional settings. Two ways to
+define the source:
 
 ### Way 1 - keywords (recommended, scalable)
 
@@ -362,11 +365,11 @@ requests: read and write**. Nothing else.
 7. Add `https://pratapnayakin.github.io/pn-broadcast/<filename>.xml` to your
    RSS reader by hand, or re-import `feeds.opml`.
 
-**To remove a feed:** pick the radio button next to it in the table, press
-**Remove selected feed**, then review and merge the pull request as above.
+**To remove a feed:** select it in the tree, press
+**Remove selected**, then review and merge the pull request as above.
 
-**To edit a feed (for example, to add a keyword):** pick it in the table,
-press **Edit selected feed**, change the keywords, filters or age limit, then
+**To edit a feed (for example, to add a keyword):** pick it in the tree,
+press **Edit selected**, change the keywords, filters or age limit, then
 save and merge the pull request. The title and file name stay the same, so
 every existing subscription keeps working; changing the section moves the
 feed into that topic. While you type, the form
@@ -410,8 +413,8 @@ only ever open a pull request - it cannot merge one.
 
 ### Adding any topic, in any section
 
-Every field the engine understands is on the form, so you never need to open
-`feeds.json`:
+The common fields are on the form; a few engine options (`locale`,
+`titleExclude`, JSON field maps) stay in `feeds.json`:
 
 | Field | What it does |
 |---|---|
@@ -651,8 +654,8 @@ so a style error is visible but can never stop the feeds from publishing.
 The deploy job installs production dependencies only (`npm ci --omit=dev`),
 so the linter is not even present on that path.
 
-The manage page (`assets/manage.html` + `assets/manage.js` +
-`assets/manage-core.js`) is linted by the same config. Its logic lives in
+The manage page (`assets/manage.html` + `assets/manage.css` +
+`assets/manage.js` + `assets/manage-core.js`) is linted by the same config. Its logic lives in
 separate files rather than inline in the HTML precisely so a linter - and
 the test suite - can read it.
 
@@ -675,6 +678,15 @@ the code that writes to your repo:
 - `serialize` - the config is written back **byte for byte** in the repo's
   format, so a pull request shows only the lines that changed
 - base64 round trips, including the Odia-script characters in `feeds.json`
+- `buildSection` / `updateSection` / `removeSection` / `moveFeedToSection` -
+  topic editing, hidden topics, moving a feed, removal keeping its feeds
+- `buildBundle` / `applyBundle` / `updateBundle` / `removeBundle` - bundle
+  editing, section placement, removal keeping source feeds
+- `moveFeedInSection` - reordering with no-ops at the ends
+- `archiveFeed` / `archiveTopic` / `archiveBundle` - removals kept whole and
+  restorable
+- the freehire and generic JSON mappers - a changed API shape fails loudly
+- the page-level dedupe and the feed overlap report
 
 The tests run in CI in the same parallel job as the lint, so neither can
 stop the feeds from deploying.
@@ -755,6 +767,16 @@ Raise it -> safer, but more near-duplicates survive. 0.45 is tuned from run
 data: it catches reworded duplicates of big news cycles. Going lower starts
 merging genuinely different stories (real example: two unrelated "how will
 the stock react" headlines share 44% of their words).
+
+Deduplication runs at four levels, each with its own scope:
+
+- **Inside a feed** - the headline scoring above (or the source id for job feeds).
+- **Inside a bundle** - the same story from two source feeds appears once.
+- **Inside a category archive** - across every feed in that category; the same
+  link counts as the same story whatever the headline says.
+- **Across the index page** - a story shown in one topic card is not repeated
+  in another. Bundles and Top Stories stay summaries on purpose, and every
+  `.xml` feed is always complete for its subscribers.
 
 ---
 
@@ -849,12 +871,13 @@ Read this section honestly - these are the edges of the system.
   hiccup, bad query) is logged as `[fail]` in the Actions log and skipped;
   the deploy proceeds and that feed is simply missing from the site until the
   next successful run. Check the log if a feed vanishes.
-- **Fetch guard with retry.** Each feed has 15s timeout + 2 retries with backoff. 33 feeds fetched sequentially take ~15-30 seconds per run. A feed that still fails is skipped for that run.
+- **Fetch guard with retry.** Each feed has 15s timeout + 2 retries with backoff. All feeds are fetched sequentially, which takes ~15-30 seconds per run. A feed that still fails is skipped for that run.
 
 ### Operational notes
 
 - `public/` and `node_modules/` are gitignored on purpose. Never commit them.
-- `index.html` only contains feeds that succeeded in that particular run.
+- A feed that failed is named in its section with the reason; a section with
+  nothing to show keeps its tab and says why.
 - Line endings are LF everywhere, enforced by `.gitattributes`, so the
   "LF will be replaced by CRLF" warning git prints on Windows no longer
   appears and diffs stay clean across machines.
@@ -902,7 +925,7 @@ Read this section honestly - these are the edges of the system.
 | Slice a broad source to one topic | Add a `"filter"` list to that feed in `feeds.json` |
 | Add or rename a site section | Edit the `categories` array in `feeds.json` |
 | Change refresh frequency | Edit `INTERVAL_MINUTES` in `.github/workflows/tick.yml` |
-| Change locale for keyword feeds | Edit `GOOGLE_NEWS_LOCALE` in `dedup.js` |
+| Change locale for keyword feeds | Set `locale` on that feed, or edit `GOOGLE_NEWS_LOCALE` in `dedup.js` |
 | Change the age cutoff | Set `maxAgeDays` per feed in `feeds.json`, or `MAX_AGE_DAYS` in `dedup.js` |
 | Change what a bundle includes | Edit its `sources` list in `feeds.json` |
 | Repo renamed? | Update `SITE_URL` in `dedup.js` (used by `feeds.opml`) |
