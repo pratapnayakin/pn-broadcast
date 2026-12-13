@@ -223,6 +223,10 @@ An explicit `url` always wins over `keywords`.
   contains one of these words (case-insensitive) - slices a broad source down
   to one topic. Works on any script (e.g. Odia titles).
   Both the manage page and `feeds.json` can set this.
+- Optional: `"titleExclude": ["IPO", "initial public offering"]` drops items
+  whose title contains any of these words (case-insensitive) - the inverse of
+  `filter`. Useful when a search matches the wrong sense of a word, such as
+  IPO share pricing in an API-pricing feed.
 - Optional: `"maxAgeDays": 30` drops items older than that many days
   (default 365; change `MAX_AGE_DAYS` in `dedup.js` for a global default).
   Items with a missing date are kept.

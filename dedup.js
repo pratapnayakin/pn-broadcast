@@ -355,6 +355,20 @@ function filterByTitle(items, filterWords) {
 // epoch value is computed once and kept for the life of the object.
 const DATE_VALUES = new WeakMap();
 
+/**
+ * Drops items whose title contains any of the words (case-insensitive).
+ * The inverse of `filter`: for noise a search engine matches in the wrong
+ * sense, such as "IPO pricing" in a feed about API pricing.
+ */
+function filterByExcludedTitle(items, words) {
+  if (!Array.isArray(words) || words.length === 0) return items;
+  const lowered = words.map((word) => String(word).toLowerCase());
+  return items.filter((item) => {
+    const title = String(item.title || '').toLowerCase();
+    return !lowered.some((word) => title.includes(word));
+  });
+}
+
 /** Milliseconds since epoch for sorting, or 0 when the item has no usable date. */
 function dateValue(item) {
   if (DATE_VALUES.has(item)) return DATE_VALUES.get(item);
@@ -491,7 +505,7 @@ function renderFeedCard(result) {
             <h3 dir="auto">
               <a href="${escapeText(feed.filename)}.xml">${escapeText(feed.title)}</a>
             </h3>
-            <span class="count">top ${shown.length} of ${result.items.length} unique</span>
+            <span class="count">${shown.length} of ${result.total ?? result.items.length} unique</span>
           </div>
           <p class="desc" dir="auto">${escapeText(feed.description)}</p>
           <ul>${rows}
@@ -527,15 +541,23 @@ function renderSubnav(cat, results) {
         </div>`;
 }
 
-/** One category block: a collapsible box with the feed cards inside. */
-function renderCategory(cat, results, totalItems) {
+/**
+ * One category block: a collapsible box with the feed cards inside.
+ * emptyNote keeps the box (and its tab) when every card was deduped away.
+ */
+function renderCategory(cat, results, totalItems, emptyNote) {
   const nonEmpty = results.filter((r) => r.items.length > 0);
-  if (nonEmpty.length === 0) return '';
+  if (nonEmpty.length === 0 && !emptyNote) return '';
   const cards = nonEmpty.map((r) => renderFeedCard(r)).join('\n');
   const slug = escapeText(cat.slug);
   const allLink = totalItems
     ? `<a class="all-link" href="category-${slug}.html">All ${totalItems} stories</a>`
     : '';
+  const body = nonEmpty.length
+    ? `${renderSubnav(cat, nonEmpty)}
+          <div class="grid">${cards}
+          </div>`
+    : `<p class="empty-note">${escapeText(emptyNote)}</p>`;
   return `
       <section class="category" id="cat-${slug}" data-cat="${slug}" style="--cat:${escapeText(cat.accent)}">
         <div class="cat-head">
@@ -547,9 +569,7 @@ function renderCategory(cat, results, totalItems) {
           ${allLink}
         </div>
         <div class="cat-body" id="cat-body-${slug}">
-          ${renderSubnav(cat, nonEmpty)}
-          <div class="grid">${cards}
-          </div>
+          ${body}
         </div>
       </section>`;
 }
@@ -632,11 +652,15 @@ function buildHero(results) {
 function buildCategoryItems(cat, byFilename) {
   const seen = [];
   const seenIds = new Set();
+  const seenLinks = new Set();
   const items = [];
   for (const filename of cat.filenames || []) {
     const result = byFilename[filename];
     if (!result) continue;
     for (const item of result.items) {
+      const link = String(item.link || '');
+      if (link && seenLinks.has(link)) continue;
+      if (link) seenLinks.add(link);
       if (item._dedupeById) {
         const id = item.guid || item.link;
         if (seenIds.has(id)) continue;
@@ -767,15 +791,47 @@ function buildPages(results, categories) {
       .flatMap((cat) => cat.filenames || [])
       .filter((name) => !visibleCats.some((cat) => (cat.filenames || []).includes(name)))
   );
+  // One story once across the topic boxes. Bundles are summaries, so they
+  // neither consume nor filter; regular feed cards do. Each card keeps at
+  // most the 10 headlines it would show anyway.
+  const pageSeen = [];
+  const pageLinks = new Set();
+  const pageResults = (list) =>
+    list.map((result) => {
+      if (Array.isArray(result.feed.sources)) return result;
+      const kept = [];
+      for (const item of result.items) {
+        if (kept.length >= INDEX_HEADLINES_PER_FEED) break;
+        const link = String(item.link || '');
+        if (link && pageLinks.has(link)) continue;
+        const tokens = itemTokens(item, isGoogleNewsUrl(item.link));
+        if (isDuplicate(tokens, pageSeen)) continue;
+        if (link) pageLinks.add(link);
+        pageSeen.push(tokens);
+        kept.push(item);
+      }
+      return { ...result, items: kept, total: result.items.length };
+    });
+
   const sections = [];
   const shownCats = [];
   const archives = [];
   for (const cat of visibleCats) {
-    const catResults = (cat.filenames || []).map((f) => byFilename[f]).filter(Boolean);
+    const catResults = pageResults(
+      (cat.filenames || []).map((f) => byFilename[f]).filter(Boolean)
+    );
     if (catResults.length > 0) {
       const items = buildCategoryItems(cat, byFilename);
       archives.push({ filename: `category-${cat.slug}.html`, html: buildArchiveHtml(cat, items) });
-      const html = renderCategory(cat, catResults, items.length);
+      // A section emptied by the global dedupe keeps its tab and archive
+      // link, with a note instead of silently disappearing.
+      const hadItems = catResults.some((r) => (r.total ?? r.items.length) > 0);
+      const html = renderCategory(
+        cat,
+        catResults,
+        items.length,
+        hadItems ? 'Nothing new here - these stories are already shown in another topic.' : ''
+      );
       if (html) {
         sections.push(html);
         shownCats.push(cat);
@@ -786,10 +842,10 @@ function buildPages(results, categories) {
   const known = new Set(cats.flatMap((c) => c.filenames || []));
   const leftovers = results.filter((r) => !known.has(r.feed.filename));
   if (leftovers.length > 0) {
-    const more = { label: 'More', slug: 'more', accent: '#607d8b', full: false, filenames: leftovers.map((r) => r.feed.filename) };
+    const more = { label: 'More', slug: 'more', accent: '#607d8b', filenames: leftovers.map((r) => r.feed.filename) };
     const items = buildCategoryItems(more, byFilename);
     archives.push({ filename: `category-${more.slug}.html`, html: buildArchiveHtml(more, items) });
-    const html = renderCategory(more, leftovers, items.length);
+    const html = renderCategory(more, pageResults(leftovers), items.length);
     if (html) {
       sections.push(html);
       shownCats.push(more);
@@ -896,11 +952,16 @@ function itemTokens(item, strip) {
 function buildBundleItems(bundle, resultsByFilename) {
   const seen = [];
   const seenIds = new Set();
+  const seenLinks = new Set();
   const merged = [];
   for (const filename of bundle.sources || []) {
     const result = resultsByFilename[filename];
     if (!result) continue; // source failed this run - the bundle skips it
     for (const item of result.items) {
+      // Same URL means the same story, whatever the headline says.
+      const link = String(item.link || '');
+      if (link && seenLinks.has(link)) continue;
+      if (link) seenLinks.add(link);
       // Id-dedupe items (job postings) are kept as-is: same company, different
       // role is a different item, not a repeat of one story.
       if (item._dedupeById) {
@@ -923,6 +984,35 @@ function buildBundleItems(bundle, resultsByFilename) {
   merged.sort((a, b) => dateValue(b) - dateValue(a));
   const maxItems = Number.isFinite(bundle.maxItems) ? bundle.maxItems : 100;
   return merged.slice(0, maxItems);
+}
+
+/**
+ * Counts stories that appear in more than one base feed after each feed's own
+ * dedupe. This is the guide for tightening a query when a new feed overlaps an
+ * old one - it only reports, it never changes the output.
+ */
+function overlapReport(results) {
+  const entries = [];
+  for (const result of results || []) {
+    for (const item of result.items || []) {
+      entries.push({
+        feed: result.feed.filename,
+        tokens: itemTokens(item, isGoogleNewsUrl(item.link)),
+      });
+    }
+  }
+  const counts = new Map();
+  for (let i = 0; i < entries.length; i++) {
+    for (let j = i + 1; j < entries.length; j++) {
+      const a = entries[i];
+      const b = entries[j];
+      if (a.feed === b.feed) continue;
+      if (similarityScore(a.tokens, b.tokens) < SIMILARITY_THRESHOLD) continue;
+      const key = [a.feed, b.feed].sort().join(' / ');
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]);
 }
 
 // ---------------------------------------------------------------------------
@@ -953,7 +1043,10 @@ async function processFeed(feed, parser) {
     ? { items: mapFreehireItems(await fetchJsonWithRetry(url)) }
     : await fetchWithRetry(parser, url);
 
-  const titleFiltered = filterByTitle(parsed.items, feed.filter);
+  const titleFiltered = filterByExcludedTitle(
+    filterByTitle(parsed.items, feed.filter),
+    feed.titleExclude
+  );
   const titleDropped = parsed.items.length - titleFiltered.length;
 
   const maxAgeDays = Number.isFinite(feed.maxAgeDays)
@@ -1066,6 +1159,16 @@ async function main() {
     );
   }
 
+  // Which feeds still share stories after their own dedupe? A hint for the
+  // next query edit, never a change to the output.
+  const overlaps = overlapReport(results);
+  if (overlaps.length > 0) {
+    console.log('\nFeeds sharing stories (a hint to tighten the queries):');
+    for (const [pair, count] of overlaps.slice(0, 10)) {
+      console.log(`  [overlap] ${pair}: ${count} shared`);
+    }
+  }
+
   if (results.length + bundleResults.length > 0) {
     const pages = buildPages(results.concat(bundleResults), categories);
     fs.writeFileSync(path.join(OUTPUT_DIR, 'index.html'), pages.html, 'utf8');
@@ -1114,6 +1217,7 @@ module.exports = {
   isDuplicate,
   filterByAge,
   filterByTitle,
+  filterByExcludedTitle,
   escapeText,
   relativeTime,
   publisherOf,
@@ -1122,6 +1226,7 @@ module.exports = {
   buildFeedUrl,
   buildBundleItems,
   buildHero,
+  overlapReport,
   mapFreehireJob,
   mapFreehireItems,
   buildPages,

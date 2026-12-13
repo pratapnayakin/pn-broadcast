@@ -18,6 +18,7 @@ const {
   isDuplicate,
   filterByAge,
   filterByTitle,
+  filterByExcludedTitle,
   escapeText,
   relativeTime,
   publisherOf,
@@ -26,6 +27,7 @@ const {
   buildFeedUrl,
   buildBundleItems,
   buildHero,
+  overlapReport,
   mapFreehireJob,
   mapFreehireItems,
   buildPages,
@@ -209,6 +211,13 @@ const {
   const partial = buildBundleItems(bundle, { crime: resultsByFilename.crime });
   assert.strictEqual(partial.length, 1, 'skips sources that failed this run');
 
+  // Same link = same story, even when the headline shares no words.
+  const sameLink = buildBundleItems({ sources: ['a'] }, { a: { items: [
+    { title: 'Fire at market', link: 'https://x/same', pubDate: 'Wed, 16 Sep 2026 10:00:00 GMT' },
+    { title: 'Cuttack blaze', link: 'https://x/same', pubDate: 'Wed, 16 Sep 2026 09:00:00 GMT' },
+  ] } });
+  assert.strictEqual(sameLink.length, 1, 'the same link is one story even with a different title');
+
   // capped at maxItems. Titles share only one word ("story") so each item
   // scores ~0.33 similarity - genuinely distinct, none deduped.
   const many = { items: [] };
@@ -234,6 +243,20 @@ const {
   assert.strictEqual(kept[0].title, 'Power cut in Rourkela today', 'keeps correct item');
   assert.strictEqual(filterByTitle(items, []).length, 2, 'empty filter keeps all');
   assert.strictEqual(filterByTitle(items, null).length, 2, 'missing filter keeps all');
+}
+
+// --- filterByExcludedTitle ------------------------------------------------
+// The inverse of filter: drop titles containing a word, case-insensitive.
+{
+  const items = [
+    { title: 'Anthropic IPO pricing revealed' },
+    { title: 'New model release' },
+    {},
+  ];
+  assert.strictEqual(filterByExcludedTitle(items, ['IPO']).length, 2, 'drops matching titles');
+  assert.strictEqual(filterByExcludedTitle(items, ['ipo', 'shares']).length, 2, 'matches case-insensitively');
+  assert.strictEqual(filterByExcludedTitle(items, []).length, 3, 'an empty list keeps all');
+  assert.strictEqual(filterByExcludedTitle(items, null).length, 3, 'a missing list keeps all');
 }
 
 // --- escapeText ----------------------------------------------------------
@@ -471,6 +494,7 @@ const {
     ] },
     { feed: { filename: 'rourkela-crime', title: 'Rourkela Crime' }, items: [
       mk('Same big story in Rourkela reported again', 'https://x/1', 'Mon, 20 Oct 2026 12:00:00 GMT'),
+      mk('Sundargarh police seize illegal arms', 'https://x/3', 'Mon, 20 Oct 2026 10:30:00 GMT'),
     ] },
   ];
   const categories = [
@@ -498,11 +522,11 @@ const {
   assert(archives.includes('category-rourkela.html'), 'rourkela archive page built');
   assert(archives.length >= 1, 'at least one archive page built');
   const rourkela = pages.archives.find((a) => a.filename === 'category-rourkela.html');
-  assert(rourkela.html.includes('All 2 stories'), 'archive counts cross-deduped items');
+  assert(rourkela.html.includes('All 3 stories'), 'archive counts cross-deduped items');
   assert(rourkela.html.includes('<title>Rourkela - all stories'), 'archive has its own title');
   assert(rourkela.html.includes('Back to PN Broadcast'), 'archive links back to the index');
   assert(pages.html.includes('category-rourkela.html'), 'index links to the archive page');
-  assert(pages.html.includes('All 2 stories'), 'index shows the all-stories link');
+  assert(pages.html.includes('All 3 stories'), 'index shows the all-stories link');
 
   // A config with no categories is allowed: every feed lands in "More"
   // rather than disappearing.
@@ -543,7 +567,7 @@ const {
 
   // Compact feed sub-sections: a few rows visible, the rest behind a button.
   const manyItems = Array.from({ length: 5 }, (_, i) => ({
-    title: `Story number ${i} about Rourkela`,
+    title: `zeta${i} omega${i} kappa${i}`,
     link: `https://x/${i}`,
     pubDate: new Date().toUTCString(),
   }));
@@ -588,6 +612,48 @@ const {
   assert(!unsafe.html.includes('javascript:'), 'javascript: links are never rendered');
   assert(unsafe.html.includes('href="#"'), 'unsafe links fall back to #');
   assert(!unsafe.archives[0].html.includes('javascript:'), 'archive pages drop javascript: links too');
+}
+
+// --- global page dedupe ----------------------------------------------------
+// One story appears once across the topic boxes. Bundles are summaries, so
+// they still show it, and every XML feed stays complete.
+{
+  const story = (title) => ({
+    title,
+    link: `https://x/${encodeURIComponent(title)}`,
+    pubDate: 'Mon, 20 Oct 2026 10:00:00 GMT', // old: never in the hero strip
+  });
+  const shared = 'Shared big story about water supply';
+  const results = [
+    { feed: { filename: 'a', title: 'A' }, items: [story(shared), story('Alpha zeta unique')] },
+    { feed: { filename: 'b', title: 'B' }, items: [story(shared), story('Beta omega different')] },
+  ];
+  const cats = [
+    { label: 'A', slug: 'a', filenames: ['a'] },
+    { label: 'B', slug: 'b', filenames: ['b'] },
+  ];
+  const pages = buildPages(results, cats);
+  const count = (text) => pages.html.split(text).length - 1;
+  assert.strictEqual(count(shared), 1, 'a story shows in only one topic box');
+  assert.strictEqual(count('Alpha zeta unique'), 1, 'unique stories stay');
+  assert.strictEqual(count('Beta omega different'), 1, 'unique stories stay in later topics');
+
+  // A bundle is a summary: it shows the story and does not hide it from the
+  // topic card that follows.
+  const bundle = { filename: 'bundle', title: 'Bundle', sources: ['a'] };
+  const withBundle = buildPages(
+    [...results, { feed: bundle, items: [story(shared)] }],
+    [{ label: 'Breaking', slug: 'breaking', filenames: ['bundle'] }, ...cats]
+  );
+  assert.strictEqual(
+    withBundle.html.split(shared).length - 1,
+    2,
+    'the bundle summary and the topic card both show the story'
+  );
+
+  // Archive pages keep each topic's complete record.
+  const archives = pages.archives.map((a) => a.html).join('');
+  assert(archives.split(shared).length - 1 >= 1, 'archives still list the story');
 }
 
 // --- buildHero ------------------------------------------------------------
@@ -647,6 +713,17 @@ const {
   ];
   const hero2 = buildHero(dupResults);
   assert.strictEqual(hero2.length, 1, 'same story across bundles appears once');
+}
+
+// --- overlapReport ---------------------------------------------------------
+// Reports which feeds still share stories; it never changes the output.
+{
+  const report = overlapReport([
+    { feed: { filename: 'a' }, items: [{ title: 'Big Rourkela water supply story' }] },
+    { feed: { filename: 'b' }, items: [{ title: 'Rourkela water supply story update' }] },
+    { feed: { filename: 'c' }, items: [{ title: 'Completely different cricket match' }] },
+  ]);
+  assert.deepStrictEqual(report, [['a / b', 1]], 'counts the shared story across feeds');
 }
 
 // --- manage-core: slugify + splitList --------------------------------------

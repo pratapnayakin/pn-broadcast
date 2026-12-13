@@ -87,6 +87,10 @@ body {
   font-size: 0.9rem;
   font-weight: 600;
 }
+/* Darkens on light, lightens on dark: one rule, both themes. */
+.subscribe:hover { background: color-mix(in srgb, var(--accent-fill) 88%, var(--fg)); }
+.menu-btn:hover, .drawer-close:hover { background: var(--bg); }
+.cat-toggle:hover { text-decoration: underline; }
 .tabs {
   position: sticky;
   top: 0;
@@ -123,6 +127,11 @@ body {
   background: var(--card);
 }
 /* Active pill uses the same topic-colour tint as an active sub-topic chip. */
+.tabs a:hover {
+  color: var(--fg);
+  background: var(--bg);
+  background: color-mix(in srgb, var(--fg) 6%, var(--card));
+}
 .tabs a.active {
   color: var(--fg);
   /* Fallback for browsers without color-mix (Safari < 16.2, Chrome < 111). */
@@ -150,6 +159,11 @@ body {
   scroll-snap-align: start;
 }
 /* Active chip is the topic's colour, not the global accent. */
+.subnav .chip:hover {
+  color: var(--fg);
+  background: var(--bg);
+  background: color-mix(in srgb, var(--fg) 6%, var(--card));
+}
 .subnav .chip.active {
   color: var(--fg);
   /* Fallback for browsers without color-mix. */
@@ -267,6 +281,7 @@ body {
 .cat-toggle[aria-expanded="false"] .chevron { transform: rotate(-45deg); }
 .cat-body { margin-top: 0.75rem; }
 .cat-body[hidden] { display: none; }
+.empty-note { color: var(--muted); font-size: 0.85rem; margin: 0.5rem 0 0.25rem; }
 .tabs-action {
   font: inherit;
   font-size: 0.85rem;
@@ -284,7 +299,9 @@ body {
 .all-link:hover { text-decoration: underline; }
 .grid { display: grid; grid-template-columns: 1fr; gap: 1rem 1.25rem; margin-top: 0.75rem; }
 @media (min-width: 900px) {
-  .grid { grid-template-columns: 1fr 1fr; }
+  /* auto-fit collapses unused tracks: one visible feed fills the row, two or
+     more share it, so the grid flexes with the sub-topic filter and viewport. */
+  .grid { grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); }
 }
 /* Feeds are nested groups inside the topic, not peers of it. The header is a
    label row (small, uppercase, ruled off) so it never reads as a headline. */
@@ -323,8 +340,19 @@ body {
 .feed .count { color: var(--muted); font-family: var(--font-mono); font-size: 0.7rem; font-weight: normal; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
 .feed .desc { color: var(--fg-soft); font-size: 0.76rem; margin: 0.35rem 0; }
 .feed ul { list-style: none; margin: 0; padding: 0; }
-.feed li { padding: 0.5rem 0; border-top: 1px solid var(--border); }
+.feed li { padding: 0.5rem 0; border-top: 1px solid var(--border); border-radius: 4px; }
 .feed li:first-child { border-top: 0; }
+/* Interaction state, not decoration: the row under the pointer lifts one
+   step and its headline underlines. */
+.feed li:hover {
+  background: var(--card);
+  background: color-mix(in srgb, var(--cat) 8%, var(--bg));
+}
+.feed li:hover a.headline { text-decoration: underline; }
+.archive li:hover {
+  background: var(--bg);
+  background: color-mix(in srgb, var(--fg) 5%, var(--card));
+}
 /* One headline style for feed cards and archive rows: sans for dense lists,
    the serif is reserved for the hero. Longer leading is what makes them read
    better at this size. */
@@ -422,10 +450,10 @@ footer a { color: var(--muted); }
   .tabs a { display: inline-flex; align-items: center; min-height: 44px; }
 }
 /* Small state changes ease instead of snapping. */
-.tabs a, .subnav .chip, .menu-btn, .subscribe, .feed-more, .drawer-close, .cat-toggle {
+.tabs a, .subnav .chip, .menu-btn, .subscribe, .feed-more, .drawer-close, .cat-toggle, .feed li, .archive li {
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 @media (prefers-reduced-motion: reduce) {
   .drawer { transition: none; }
-  .tabs a, .subnav .chip, .menu-btn, .subscribe, .feed-more, .drawer-close, .cat-toggle { transition: none; }
+  .tabs a, .subnav .chip, .menu-btn, .subscribe, .feed-more, .drawer-close, .cat-toggle, .feed li, .archive li { transition: none; }
 }

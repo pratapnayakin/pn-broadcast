@@ -136,7 +136,7 @@
       "title": "Odisha Crime",
       "description": "Crime and police news from across Odisha",
       "maxAgeDays": 7,
-      "url": "https://news.google.com/rss/search?q=%28%22Odisha%22%20OR%20%22Bhubaneswar%22%20OR%20%22Cuttack%22%20OR%20%22Berhampur%22%29%20%28crime%20OR%20arrest%20OR%20murder%20OR%20theft%20OR%20robbery%20OR%20smuggling%29&hl=en-IN&gl=IN&ceid=IN:en"
+      "url": "https://news.google.com/rss/search?q=%28%22Odisha%22%20OR%20%22Cuttack%22%20OR%20%22Berhampur%22%29%20%28crime%20OR%20arrest%20OR%20murder%20OR%20theft%20OR%20robbery%20OR%20smuggling%29&hl=en-IN&gl=IN&ceid=IN:en"
     },
     {
       "filename": "odisha-accident",
@@ -202,6 +202,7 @@
       "title": "AI Models",
       "description": "Model releases, benchmarks and open weights",
       "maxAgeDays": 30,
+      "titleExclude": ["IPO", "funding round", "valuation"],
       "url": "https://news.google.com/rss/search?q=%28OpenAI%20OR%20Anthropic%20OR%20%22Claude%20AI%22%20OR%20%22Google%20Gemini%22%20OR%20Llama%20OR%20Mistral%20OR%20DeepSeek%20OR%20LLM%20OR%20%22Large%20Language%20Model%22%20OR%20%22Generative%20AI%22%29%20%28release%20OR%20launch%20OR%20%22new%20model%22%20OR%20benchmark%20OR%20leaderboard%20OR%20%22open%20weights%22%20OR%20multimodal%20OR%20agentic%29%20-law%20-degree%20-cryptocurrency%20-university%20-admission%20-movie&hl=en-US&gl=US&ceid=US:en"
     },
     {
@@ -216,6 +217,7 @@
       "title": "AI Pricing",
       "description": "API cost, inference cost and price changes",
       "maxAgeDays": 60,
+      "titleExclude": ["IPO", "initial public offering"],
       "url": "https://news.google.com/rss/search?q=%28LLM%20OR%20OpenAI%20OR%20Anthropic%20OR%20%22Google%20Gemini%22%20OR%20%22Claude%20AI%22%20OR%20%22Generative%20AI%22%29%20%28pricing%20OR%20%22API%20cost%22%20OR%20%22inference%20cost%22%20OR%20%22price%20cut%22%29%20-university%20-degree%20-movie%20-cryptocurrency%20-admission&hl=en-US&gl=US&ceid=US:en"
     },
     {
