@@ -179,13 +179,12 @@ $('section').addEventListener('change', syncSection);
 // List
 // ---------------------------------------------------------------------------
 
-/** The section a feed currently sits in. */
+/** The section a feed currently sits in (first match wins). */
 const sectionOf = (filename) => {
-  let found = 'More';
   for (const cat of state.config.categories ?? []) {
-    if (cat.filenames?.includes(filename)) found = cat.label;
+    if (cat.filenames?.includes(filename)) return cat.label;
   }
-  return found;
+  return 'More';
 };
 
 /** The display label for a section slug. */
@@ -287,7 +286,6 @@ $('preview').addEventListener('click', () => {
 const pushChange = async (cfg, commitMessage, title, note) => {
   const first = !state.headBranch;
   let branchName = state.headBranch;
-  state.changes.push(note);
 
   if (first) {
     const ref = await api(
@@ -309,30 +307,37 @@ const pushChange = async (cfg, commitMessage, title, note) => {
       sha: state.fileSha,
     },
   });
+  // The commit exists now, so the branch state is valid even if the pull
+  // request call below fails. The note is recorded only after the pull
+  // request succeeds, so a retry does not duplicate it.
   state.headBranch = branchName;
   state.fileSha = put.content.sha;
   state.config = cfg;
 
-  const prTitle =
-    state.changes.length === 1 ? title : `Update feed list (${state.changes.length} changes)`;
+  const changeCount = state.changes.length + 1;
+  const prTitle = changeCount === 1 ? title : `Update feed list (${changeCount} changes)`;
   const prBody = [
     'Changed from the PN Broadcast manage page.',
     '',
-    ...state.changes.map((change) => `- ${change}`),
+    ...[...state.changes, note].map((change) => `- ${change}`),
     '',
     'The next refresh picks this up within 30 minutes.',
   ].join('\n');
 
-  const pr = first
-    ? await api(`/repos/${REPO}/pulls`, {
-      method: 'POST',
-      body: { title: prTitle, head: branchName, base: state.branch, body: prBody },
-    })
-    : await api(`/repos/${REPO}/pulls/${state.prNumber}`, {
+  // Keyed on the pull request number, not the branch: if an earlier attempt
+  // created the branch and commit but failed to open the PR, this retries
+  // the PR instead of patching /pulls/null.
+  const pr = state.prNumber
+    ? await api(`/repos/${REPO}/pulls/${state.prNumber}`, {
       method: 'PATCH',
       body: { title: prTitle, body: prBody },
+    })
+    : await api(`/repos/${REPO}/pulls`, {
+      method: 'POST',
+      body: { title: prTitle, head: branchName, base: state.branch, body: prBody },
     });
 
+  state.changes.push(note);
   if (pr?.html_url) {
     state.prUrl = pr.html_url;
     state.prNumber = pr.number;
