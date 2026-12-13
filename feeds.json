@@ -362,7 +362,7 @@
       "title": "Odisha Breaking - All Alerts",
       "description": "Every important Odisha story, merged from the category feeds",
       "maxItems": 300,
-      "sources": ["odisha", "odisha-crime", "odisha-accident", "odisha-weather", "odisha-exams", "odisha-govt", "odisha-power", "odisha-health", "odisha-jobs"]
+      "sources": ["odisha", "odisha-crime", "odisha-accident", "odisha-weather", "odisha-exams", "odisha-govt", "odisha-power", "odisha-health"]
     },
     {
       "filename": "rourkela-breaking",
