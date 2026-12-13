@@ -339,8 +339,8 @@ const renderList = () => {
           onclick: () => selectRow('section', group.cat.slug),
         },
           el('span', { dir: 'auto', text: label }),
-          el('span', { class: 'pill', text: 'topic' }),
-          group.cat.hidden ? el('span', { class: 'pill', text: 'hidden' }) : null
+          el('span', { class: 'pill', text: 'topic', title: 'A site section (tab)' }),
+          group.cat.hidden ? el('span', { class: 'pill', text: 'hidden', title: 'Kept in feeds.json but not shown on the site' }) : null
         )
       );
     } else {
@@ -356,7 +356,7 @@ const renderList = () => {
         },
           el('span', { class: 'tree-title', dir: 'auto', text: feed.title || feed.filename }),
           el('span', { class: 'tree-meta', text: feed.filename }),
-          feed.notify ? el('span', { class: 'pill on', text: 'push' }) : null
+          feed.notify ? el('span', { class: 'pill on', text: 'push', title: 'Push notifications on' }) : null
         )
       );
     }
@@ -370,7 +370,7 @@ const renderList = () => {
         },
           el('span', { class: 'tree-title', dir: 'auto', text: bundle.title || bundle.filename }),
           el('span', { class: 'tree-meta', text: bundle.filename }),
-          el('span', { class: 'pill', text: 'bundle' })
+          el('span', { class: 'pill', text: 'bundle', title: 'Merged feed' })
         )
       );
     }
@@ -385,7 +385,7 @@ const renderList = () => {
     box.append(
       el('div', { class: 'tree-group' },
         el('span', { text: `Archive (${archivedTopics.length + archivedFeeds.length + archivedBundles.length})` }),
-        el('span', { class: 'pill', text: 'kept' })
+        el('span', { class: 'pill', text: 'kept', title: 'Kept in archive.json until restored' })
       )
     );
     archivedTopics.forEach((topic, index) => {
@@ -393,7 +393,7 @@ const renderList = () => {
         el('div', { class: 'tree-item archived' },
           el('span', { class: 'tree-title', text: topic.label }),
           el('span', { class: 'tree-meta', text: `topic - ${(topic.filenames || []).length} feeds` }),
-          el('button', { type: 'button', class: 'pill restore', text: 'Restore', onclick: () => restoreTopic(index) })
+          el('button', { type: 'button', class: 'pill restore', text: 'Restore', title: 'Put it back into feeds.json', onclick: () => restoreTopic(index) })
         )
       );
     });
@@ -402,7 +402,7 @@ const renderList = () => {
         el('div', { class: 'tree-item archived' },
           el('span', { class: 'tree-title', text: item.entry?.title || item.entry?.filename || 'feed' }),
           el('span', { class: 'tree-meta', text: `${item.section || 'no topic'} - ${item.entry?.filename || ''}` }),
-          el('button', { type: 'button', class: 'pill restore', text: 'Restore', onclick: () => restoreFeed(index) })
+          el('button', { type: 'button', class: 'pill restore', text: 'Restore', title: 'Put it back into feeds.json', onclick: () => restoreFeed(index) })
         )
       );
     });
@@ -411,7 +411,7 @@ const renderList = () => {
         el('div', { class: 'tree-item archived' },
           el('span', { class: 'tree-title', text: item.entry?.title || item.entry?.filename || 'bundle' }),
           el('span', { class: 'tree-meta', text: `${item.section || 'no topic'} - ${item.entry?.filename || ''}` }),
-          el('button', { type: 'button', class: 'pill restore', text: 'Restore', onclick: () => restoreBundle(index) })
+          el('button', { type: 'button', class: 'pill restore', text: 'Restore', title: 'Put it back into feeds.json', onclick: () => restoreBundle(index) })
         )
       );
     });
