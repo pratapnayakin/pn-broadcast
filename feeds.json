@@ -40,7 +40,7 @@
       "label": "Jobs",
       "slug": "jobs",
       "accent": "#00897b",
-      "filenames": ["india-tech-jobs", "odisha-jobs"]
+      "filenames": ["india-tech-jobs", "odisha-jobs", "remote-jobs", "remotive-jobs", "remoteok-jobs"]
     },
     {
       "label": "India and World",
@@ -274,6 +274,67 @@
       "url": "https://freehire.me/api/v1/jobs/search?limit=50&countries=IN&q=Rourkela%20OR%20Odisha&sort=posted_at&order=desc"
     },
     {
+      "filename": "remote-jobs",
+      "title": "Remote Jobs (WWR)",
+      "description": "Remote job postings worldwide from We Work Remotely",
+      "maxAgeDays": 14,
+      "require": [
+        {
+          "path": "categories",
+          "any": ["Programming", "DevOps", "Sysadmin", "Data", "Machine Learning", "Security", "Engineering", "QA"]
+        }
+      ],
+      "url": "https://weworkremotely.com/remote-jobs.rss"
+    },
+    {
+      "filename": "remotive-jobs",
+      "title": "Remotive Jobs",
+      "description": "Remote jobs worldwide from Remotive",
+      "type": "json",
+      "dedupeById": true,
+      "maxAgeDays": 14,
+      "require": [
+        {
+          "path": "category",
+          "any": ["Software Development", "Information Technology", "Data", "QA", "DevOps", "Engineering"]
+        }
+      ],
+      "url": "https://remotive.com/api/remote-jobs",
+      "json": {
+        "items": "jobs",
+        "title": "title",
+        "company": "company_name",
+        "link": "url",
+        "date": "publication_date",
+        "id": "id",
+        "location": "candidate_required_location"
+      }
+    },
+    {
+      "filename": "remoteok-jobs",
+      "title": "RemoteOK Jobs",
+      "description": "Remote tech jobs from RemoteOK",
+      "type": "json",
+      "dedupeById": true,
+      "maxAgeDays": 14,
+      "require": [
+        {
+          "path": "position",
+          "any": ["Engineer", "Developer", "DevOps", "Data", "Software", "Backend", "Frontend", "Full Stack", "Machine Learning", "Security", "QA", "Sysadmin", "SRE", "Architect", "Programmer", "Cloud", "Mobile", "iOS", "Android", "Technical"]
+        }
+      ],
+      "url": "https://remoteok.com/api",
+      "json": {
+        "skip": 1,
+        "title": "position",
+        "company": "company",
+        "link": "url",
+        "date": "date",
+        "id": "id",
+        "location": "location"
+      }
+    },
+    {
       "filename": "india-breaking",
       "title": "India Breaking News",
       "description": "Top India stories, deduplicated",
@@ -330,7 +391,7 @@
       "title": "Jobs Breaking - All Alerts",
       "description": "Every job posting, merged from the job feeds",
       "maxItems": 300,
-      "sources": ["india-tech-jobs", "odisha-jobs"]
+      "sources": ["india-tech-jobs", "odisha-jobs", "remote-jobs", "remotive-jobs", "remoteok-jobs"]
     }
   ]
 }

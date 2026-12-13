@@ -472,10 +472,10 @@ no server to receive it). To revoke it, delete it on GitHub.
 
 ---
 
-## Job feeds (freehire.me)
+## Job feeds
 
-Two feeds pull real software job postings from company career pages, via the
-freehire.me public API. No key, no signup, no scraping on our side.
+Job postings come from three kinds of source: the freehire.me API, any JSON
+job API, and plain RSS job boards. No key, no signup, no scraping on our side.
 
 ```json
 {
@@ -502,9 +502,52 @@ freehire.me public API. No key, no signup, no scraping on our side.
   `skills`, `posted_within_days`, `sort=posted_at&order=desc`, `limit` (max 100).
 - `q` does full-text search and supports `OR`. The Odisha feed uses
   `q=Rourkela%20OR%20Odisha`.
-- The API allows 600 requests per minute, keyless. A run uses two calls.
+- The API allows 600 requests per minute, keyless. A run makes one call per
+  job feed.
 - If the API is down or changes shape, that feed logs `[fail]` and is skipped
   for the run. Every other feed still deploys.
+
+### Other JSON job APIs
+
+Any JSON endpoint works with `"type": "json"` plus a `json` field map - no code:
+
+```json
+{
+  "filename": "remotive-jobs",
+  "title": "Remotive Jobs",
+  "description": "Remote jobs worldwide from Remotive",
+  "type": "json",
+  "dedupeById": true,
+  "maxAgeDays": 14,
+  "url": "https://remotive.com/api/remote-jobs",
+  "json": {
+    "items": "jobs",
+    "title": "title",
+    "company": "company_name",
+    "link": "url",
+    "date": "publication_date",
+    "id": "id",
+    "location": "candidate_required_location"
+  }
+}
+```
+
+- `items` is the dotted path to the array (omit it when the response itself is
+  the array). `skip` drops leading non-job rows, such as RemoteOK's legal
+  notice.
+- `title`, `company`, `link`, `date`, `id`, `location` and `description` are
+  dotted paths into each row. The company is appended to the headline.
+- A row without a title or link is dropped; if the whole response maps to
+  nothing, the feed logs `[fail]` instead of silently publishing an empty feed.
+- `require` (optional, feed level) keeps only rows whose field matches:
+  `[{ "path": "category", "any": ["Software Development"] }]`. The value can
+  be a string or a list, matching is case-insensitive, and several rules are
+  combined with AND. It works for plain RSS too (`"path": "categories"`).
+
+Verified keyless sources: freehire.me, Remotive, RemoteOK and Arbeitnow
+(JSON), and We Work Remotely (plain RSS - add it as a normal feed, no type
+needed). Indeed, LinkedIn and Glassdoor have no free API, so they are not
+options.
 
 ---
 

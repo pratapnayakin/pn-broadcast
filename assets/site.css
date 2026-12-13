@@ -13,6 +13,7 @@
   --accent-ink: #b1500a;
   --accent-fill: #b1500a;
   --accent-on: #ffffff;
+  --fail: #b3261e;
   /* One elevation level for outer surfaces; nested groups stay flat. */
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 16px rgba(0, 0, 0, 0.04);
   /* Latin fonts first; the regional families after them catch non-Latin
@@ -36,6 +37,7 @@
     --accent-ink: #e86a17;
     --accent-fill: #e86a17;
     --accent-on: #101418;
+    --fail: #f2b8b5;
   }
 }
 * { box-sizing: border-box; }
@@ -282,6 +284,7 @@ body {
 .cat-body { margin-top: 0.75rem; }
 .cat-body[hidden] { display: none; }
 .empty-note { color: var(--muted); font-size: 0.85rem; margin: 0.5rem 0 0.25rem; }
+.feed-fail { color: var(--fail); font-size: 0.78rem; margin: 0.4rem 0 0; }
 .tabs-action {
   font: inherit;
   font-size: 0.85rem;

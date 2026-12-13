@@ -30,6 +30,8 @@ const {
   overlapReport,
   mapFreehireJob,
   mapFreehireItems,
+  mapJsonItems,
+  matchesRequire,
   buildPages,
   isGoogleNewsUrl,
   validateConfig,
@@ -449,11 +451,99 @@ const {
   const noCo = mapFreehireJob({ title: 'Data Analytics Intern', company: '', url: 'https://x/1', posted_at: '2026-10-20T00:00:00Z' });
   assert.strictEqual(noCo.title, 'Data Analytics Intern', 'no company means no suffix');
 
+  // The API now sends url: "" and the link in apply_url - never drop those.
+  const applyOnly = mapFreehireJob({
+    title: 'Backend Developer',
+    company: 'X',
+    url: '',
+    apply_url: 'https://freehire.me/api/v1/go/x',
+    external_id: 'x:1',
+    posted_at: '2026-10-20T00:00:00Z',
+  });
+  assert.strictEqual(applyOnly.link, 'https://freehire.me/api/v1/go/x', 'falls back to apply_url');
+  assert.strictEqual(
+    mapFreehireItems({ data: [{ title: 'Backend Developer', apply_url: 'https://freehire.me/api/v1/go/x' }] }).length,
+    1,
+    'a job with only apply_url is kept'
+  );
+
   // Bad rows are dropped instead of producing empty headlines.
   const items = mapFreehireItems({ data: [job, { title: 'No link' }, { title: '', url: 'https://x/2' }] });
   assert.strictEqual(items.length, 1, 'drops rows without title or link');
   assert.strictEqual(mapFreehireItems({}).length, 0, 'empty payload gives no items');
   assert.strictEqual(mapFreehireItems(null).length, 0, 'null payload gives no items');
+  assert.throws(() => mapFreehireItems({ data: 'nope' }), /not a list/, 'a changed payload shape fails loudly');
+  assert.throws(
+    () => mapFreehireItems({ data: [{ title: 'No link' }] }),
+    /none with a title and link/,
+    'all-unusable rows fail loudly instead of shipping an empty feed'
+  );
+}
+
+// --- generic JSON job mapping --------------------------------------------
+// One mapper for any JSON job API; the field paths live in feeds.json.
+{
+  const spec = {
+    items: 'jobs',
+    title: 'title',
+    company: 'company_name',
+    link: 'url',
+    date: 'publication_date',
+    id: 'id',
+    location: 'candidate_required_location',
+  };
+  const payload = { jobs: [
+    { id: 1, title: 'Backend Engineer', company_name: 'Acme', url: 'https://x/1', publication_date: '2026-12-11T20:18:13', candidate_required_location: 'Worldwide' },
+    { id: 2, title: 'No link here' },
+  ] };
+  const items = mapJsonItems(payload, spec);
+  assert.strictEqual(items.length, 1, 'rows without a link are dropped');
+  assert.strictEqual(items[0].title, 'Backend Engineer at Acme', 'company rides in the title');
+  assert.strictEqual(items[0].link, 'https://x/1', 'the link path is used');
+  assert.strictEqual(items[0].guid, '1', 'the id path is the guid');
+  assert.strictEqual(items[0].pubDate, '2026-12-11T20:18:13', 'the date path is used');
+  assert(items[0].contentSnippet.includes('Worldwide'), 'location goes in the description');
+
+  // A root array with a leading non-job entry is handled by skip.
+  const root = [{ legal: 'notice' }, { position: 'Ops', company: 'Co', url: 'https://x/2' }];
+  const skipped = mapJsonItems(root, { skip: 1, title: 'position', company: 'company', link: 'url' });
+  assert.strictEqual(skipped.length, 1, 'skip drops the leading entry');
+  assert.strictEqual(skipped[0].title, 'Ops at Co', 'root array rows map too');
+
+  // require narrows by the source's own fields (e.g. tech categories only).
+  const mixed = { jobs: [
+    { title: 'Engineer', url: 'https://x/1', category: 'Software Development' },
+    { title: 'Salesperson', url: 'https://x/2', category: 'Sales' },
+  ] };
+  const techOnly = mapJsonItems(
+    mixed,
+    { items: 'jobs', title: 'title', link: 'url' },
+    [{ path: 'category', any: ['Software Development'] }]
+  );
+  assert.strictEqual(techOnly.length, 1, 'require keeps only matching rows');
+  assert.strictEqual(techOnly[0].title, 'Engineer', 'the matching row is kept');
+
+  assert(
+    matchesRequire({ categories: ['Full-Stack Programming'] }, [{ path: 'categories', any: ['Programming'] }]),
+    'matches an RSS category list'
+  );
+  assert(
+    !matchesRequire({ categories: ['Sales and Marketing'] }, [{ path: 'categories', any: ['Programming'] }]),
+    'rejects a non-matching category'
+  );
+  assert(
+    matchesRequire({ tags: ['python', 'devops'] }, [{ path: 'tags', any: ['DevOps'] }]),
+    'matches case-insensitively on arrays'
+  );
+  assert(matchesRequire({ x: 1 }, []), 'no rules matches everything');
+
+  assert.strictEqual(mapJsonItems(null, spec).length, 0, 'null payload gives no items');
+  assert.throws(() => mapJsonItems({ jobs: 'nope' }, spec), /not a list/, 'a changed shape fails loudly');
+  assert.throws(
+    () => mapJsonItems({ jobs: [{ title: 'No link' }] }, spec),
+    /none with a title and link/,
+    'all-unusable rows fail loudly'
+  );
 }
 
 // --- id dedupe (job postings) ---------------------------------------------
@@ -592,6 +682,26 @@ const {
   assert(
     !hiddenTopic.archives.map((a) => a.filename).includes('category-paused.html'),
     'a hidden topic gets no archive page'
+  );
+
+  // A section whose feeds returned nothing keeps its tab with a note.
+  const emptySection = buildPages(
+    [{ feed: { filename: 'quiet', title: 'Quiet' }, items: [] }],
+    [{ label: 'Quiet', slug: 'quiet', filenames: ['quiet'] }]
+  );
+  assert(emptySection.html.includes('data-tab="quiet"'), 'an empty section keeps its tab');
+  assert(emptySection.html.includes('No items this run.'), 'an empty section says so');
+
+  // A feed that failed to fetch is named with its reason.
+  const failedSection = buildPages(
+    [],
+    [{ label: 'Broken', slug: 'broken', filenames: ['broken-feed'] }],
+    [{ filename: 'broken-feed', title: 'Broken Feed', message: 'Status code 429' }]
+  );
+  assert(failedSection.html.includes('data-tab="broken"'), 'a failed section keeps its tab');
+  assert(
+    failedSection.html.includes('[fail] Broken Feed - Status code 429'),
+    'the failed feed is named with its reason'
   );
 
   // A category with no filenames array at all is valid config and must not

@@ -169,17 +169,104 @@ function mapFreehireJob(job) {
   const id = String(job.external_id || job.public_slug || '').trim();
   return {
     title: head,
-    link: job.url || '',
-    guid: job.external_id || job.public_slug || job.url || '',
+    // freehire.me now leaves "url" empty and puts the apply link in
+    // "apply_url"; without the fallback every job is dropped as linkless.
+    link: job.url || job.apply_url || '',
+    guid: job.external_id || job.public_slug || job.url || job.apply_url || '',
     pubDate: job.posted_at || '',
     contentSnippet: [location, skills, id].filter(Boolean).join(' | '),
   };
 }
 
-/** Maps a freehire.me search response to our item list. */
+/**
+ * Maps a freehire.me search response to our item list.
+ * Fails loudly when the response shape changes - an empty result that
+ * silently hides every job is worse than a visible [fail] line.
+ */
 function mapFreehireItems(payload) {
-  const rows = Array.isArray(payload && payload.data) ? payload.data : [];
-  return rows.map(mapFreehireJob).filter((it) => it.title && it.link);
+  if (payload == null || payload.data === undefined) return [];
+  const rows = payload.data;
+  if (!Array.isArray(rows)) {
+    throw new Error('freehire response changed: "data" is not a list');
+  }
+  const items = rows.map(mapFreehireJob).filter((it) => it.title && it.link);
+  if (rows.length > 0 && items.length === 0) {
+    throw new Error(`freehire response changed: ${rows.length} rows, none with a title and link`);
+  }
+  return items;
+}
+
+/** Reads a dotted path ("a.b.c") from a value, or undefined when missing. */
+function readPath(source, path) {
+  if (!path) return source;
+  let value = source;
+  for (const key of String(path).split('.')) {
+    if (value == null) return undefined;
+    value = value[key];
+  }
+  return value;
+}
+
+/**
+ * True when a raw source row matches every require rule. A rule is
+ * { path, any }: the value at path (a string or a list) must contain one of
+ * the words, case-insensitive. Works for JSON rows and RSS items alike.
+ */
+function matchesRequire(row, rules) {
+  if (!Array.isArray(rules) || rules.length === 0) return true;
+  return rules.every((rule) => {
+    const value = readPath(row, rule.path);
+    const values = Array.isArray(value) ? value : value == null ? [] : [value];
+    const haystack = values.map((entry) => String(entry).toLowerCase());
+    return (rule.any || []).some((word) =>
+      haystack.some((entry) => entry.includes(String(word).toLowerCase()))
+    );
+  });
+}
+
+/**
+ * Maps one row from a generic JSON job API to our item shape, using the
+ * field paths in the feed's "json" config:
+ *   { title, company, link, date, id, location, description }
+ */
+function mapJsonJob(row, spec = {}) {
+  const read = (key) => {
+    if (!spec[key]) return '';
+    const value = readPath(row, spec[key]);
+    return value == null ? '' : String(value).trim();
+  };
+  const title = read('title');
+  const company = read('company');
+  const head = company ? `${title} at ${company}` : title;
+  return {
+    title: head,
+    link: read('link'),
+    guid: read('id') || read('link'),
+    pubDate: read('date'),
+    contentSnippet: [read('location'), read('description')].filter(Boolean).join(' | '),
+  };
+}
+
+/**
+ * Maps a generic JSON job response to our item list. Like the freehire
+ * source, a changed shape fails loudly instead of producing an empty feed.
+ */
+function mapJsonItems(payload, spec = {}, requireRules) {
+  const source = readPath(payload, spec.items);
+  if (source == null) return [];
+  if (!Array.isArray(source)) throw new Error('JSON feed changed: items is not a list');
+  const rows = source.slice(Number(spec.skip) || 0);
+  const mapped = rows
+    .map((row) => ({ row, item: mapJsonJob(row, spec) }))
+    .filter((pair) => pair.item.title && pair.item.link);
+  // The shape guard runs before the field filter: "no tech jobs today" is an
+  // empty feed, while "no usable rows at all" is a broken API.
+  if (rows.length > 0 && mapped.length === 0) {
+    throw new Error(`JSON feed changed: ${rows.length} rows, none with a title and link`);
+  }
+  return mapped
+    .filter((pair) => matchesRequire(pair.row, requireRules))
+    .map((pair) => pair.item);
 }
 
 /** GET a JSON endpoint with the same timeout guard as the RSS fetcher. */
@@ -545,19 +632,24 @@ function renderSubnav(cat, results) {
  * One category block: a collapsible box with the feed cards inside.
  * emptyNote keeps the box (and its tab) when every card was deduped away.
  */
-function renderCategory(cat, results, totalItems, emptyNote) {
+function renderCategory(cat, results, totalItems, emptyNote, failed = []) {
   const nonEmpty = results.filter((r) => r.items.length > 0);
-  if (nonEmpty.length === 0 && !emptyNote) return '';
+  if (nonEmpty.length === 0 && !emptyNote && failed.length === 0) return '';
   const cards = nonEmpty.map((r) => renderFeedCard(r)).join('\n');
   const slug = escapeText(cat.slug);
   const allLink = totalItems
     ? `<a class="all-link" href="category-${slug}.html">All ${totalItems} stories</a>`
     : '';
+  const failRows = failed
+    .map((f) => `<p class="feed-fail">[fail] ${escapeText(f.title)} - ${escapeText(f.message)}</p>`)
+    .join('\n          ');
   const body = nonEmpty.length
     ? `${renderSubnav(cat, nonEmpty)}
           <div class="grid">${cards}
-          </div>`
-    : `<p class="empty-note">${escapeText(emptyNote)}</p>`;
+          </div>
+          ${failRows}`
+    : `${emptyNote ? `<p class="empty-note">${escapeText(emptyNote)}</p>` : ''}
+          ${failRows}`;
   return `
       <section class="category" id="cat-${slug}" data-cat="${slug}" style="--cat:${escapeText(cat.accent)}">
         <div class="cat-head">
@@ -774,7 +866,8 @@ function buildArchiveHtml(cat, items) {
  * { filename, html } pairs to write to public/.
  * categories comes from feeds.json so the manage UI can edit it.
  */
-function buildPages(results, categories) {
+function buildPages(results, categories, failures = []) {
+  const failedByFilename = new Map((failures || []).map((failure) => [failure.filename, failure]));
   const byFilename = {};
   for (const result of results) byFilename[result.feed.filename] = result;
 
@@ -820,22 +913,23 @@ function buildPages(results, categories) {
     const catResults = pageResults(
       (cat.filenames || []).map((f) => byFilename[f]).filter(Boolean)
     );
-    if (catResults.length > 0) {
-      const items = buildCategoryItems(cat, byFilename);
-      archives.push({ filename: `category-${cat.slug}.html`, html: buildArchiveHtml(cat, items) });
-      // A section emptied by the global dedupe keeps its tab and archive
-      // link, with a note instead of silently disappearing.
-      const hadItems = catResults.some((r) => (r.total ?? r.items.length) > 0);
-      const html = renderCategory(
-        cat,
-        catResults,
-        items.length,
-        hadItems ? 'Nothing new here - these stories are already shown in another topic.' : ''
-      );
-      if (html) {
-        sections.push(html);
-        shownCats.push(cat);
-      }
+    const failed = (cat.filenames || []).map((name) => failedByFilename.get(name)).filter(Boolean);
+    if (catResults.length === 0 && failed.length === 0) continue;
+    const items = buildCategoryItems(cat, byFilename);
+    archives.push({ filename: `category-${cat.slug}.html`, html: buildArchiveHtml(cat, items) });
+    // A section with nothing to show keeps its tab: it says why (all deduped
+    // away, no items this run) and names any feed that failed to fetch.
+    const hasCards = catResults.some((r) => r.items.length > 0);
+    const hadItems = catResults.some((r) => (r.total ?? r.items.length) > 0);
+    const emptyNote = hasCards
+      ? ''
+      : hadItems
+        ? 'Nothing new here - these stories are already shown in another topic.'
+        : 'No items this run.';
+    const html = renderCategory(cat, catResults, items.length, emptyNote, failed);
+    if (html) {
+      sections.push(html);
+      shownCats.push(cat);
     }
   }
   // Safety net: any feed not listed above still appears.
@@ -1038,10 +1132,19 @@ function loadConfig() {
 async function processFeed(feed, parser) {
   const url = buildFeedUrl(feed);
   const strip = isGoogleNewsUrl(url);
-  // JSON sources (freehire.me) are fetched directly, RSS goes through the parser.
-  const parsed = feed.type === 'freehire'
-    ? { items: mapFreehireItems(await fetchJsonWithRetry(url)) }
-    : await fetchWithRetry(parser, url);
+  // JSON sources are fetched directly, RSS goes through the parser.
+  let parsed;
+  if (feed.type === 'freehire') {
+    parsed = { items: mapFreehireItems(await fetchJsonWithRetry(url)) };
+  } else if (feed.type === 'json') {
+    parsed = { items: mapJsonItems(await fetchJsonWithRetry(url), feed.json || {}, feed.require) };
+  } else {
+    parsed = await fetchWithRetry(parser, url);
+    // Optional field filter, e.g. only tech categories from a job board.
+    if (Array.isArray(feed.require) && feed.require.length > 0) {
+      parsed = { ...parsed, items: (parsed.items || []).filter((item) => matchesRequire(item, feed.require)) };
+    }
+  }
 
   const titleFiltered = filterByExcludedTitle(
     filterByTitle(parsed.items, feed.filter),
@@ -1101,6 +1204,9 @@ async function main() {
   fs.mkdirSync(OUTPUT_DIR, { recursive: true });
   const parser = new Parser();
   const results = [];
+  // Feeds that could not be fetched this run, kept so the page can say so
+  // instead of silently dropping them.
+  const failures = [];
 
   // The subscription list comes from config alone, so it is written even
   // if every feed fetch below fails.
@@ -1125,11 +1231,14 @@ async function main() {
       const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
       const ageNote = result.ageDropped > 0 ? ` (-${result.ageDropped} old)` : '';
       const offNote = result.titleDropped > 0 ? ` (-${result.titleDropped} off-topic)` : '';
+      // An empty feed is not an error, but it should not look like success.
+      const tag = result.items.length === 0 ? '[warn]' : '[ok]  ';
       console.log(
-        `[ok]   ${String(feed.title).padEnd(18)} ` +
+        `${tag} ${String(feed.title).padEnd(18)} ` +
           `${String(result.total).padStart(3)}${offNote}${ageNote} -> ${String(result.items.length).padStart(3)} unique  (${seconds}s)`
       );
     } catch (err) {
+      failures.push({ filename: feed.filename, title: feed.title || feed.filename, message: err.message });
       console.error(`[fail] ${feed.title || feed.filename}: ${err.message}`);
     }
   }
@@ -1170,7 +1279,7 @@ async function main() {
   }
 
   if (results.length + bundleResults.length > 0) {
-    const pages = buildPages(results.concat(bundleResults), categories);
+    const pages = buildPages(results.concat(bundleResults), categories, failures);
     fs.writeFileSync(path.join(OUTPUT_DIR, 'index.html'), pages.html, 'utf8');
     for (const archive of pages.archives) {
       fs.writeFileSync(path.join(OUTPUT_DIR, archive.filename), archive.html, 'utf8');
@@ -1229,6 +1338,9 @@ module.exports = {
   overlapReport,
   mapFreehireJob,
   mapFreehireItems,
+  mapJsonJob,
+  mapJsonItems,
+  matchesRequire,
   buildPages,
   isGoogleNewsUrl,
   validateConfig,
