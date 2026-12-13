@@ -329,6 +329,13 @@ requests: read and write**. Nothing else.
 **To remove a feed:** pick the radio button next to it in the table, press
 **Remove selected feed**, then review and merge the pull request as above.
 
+**To edit a feed (for example, to add a keyword):** pick it in the table,
+press **Edit selected feed**, change the keywords, filters or age limit, then
+save and merge the pull request. The title, file name and section stay the
+same, so every existing subscription keeps working. While you type, the form
+shows the exact Google News URL it will fetch - open it to check that the new
+keyword actually returns stories before you merge.
+
 **To change several feeds at once:** every edit joins the same pull request.
 Press **Start a new pull request** when you want a fresh one.
 
@@ -364,6 +371,11 @@ Every field the engine understands is on the form, so you never need to open
 | **Exclude these words** | Removes noise from a Google News search. |
 | **Only keep items whose title mentions** | Slices a broad source down to one topic - e.g. a state-wide feed, but only your town. |
 | **Push to phone** | Sends new headlines to ntfy.sh, with an optional custom topic name. |
+
+Under the search fields the form shows the **exact URL the engine will
+fetch**, with the keywords, exclude terms and locale already encoded. It
+updates as you type, so a keyword can be verified against Google News before
+the pull request is merged.
 
 **A new feed always lands in a real, named section** - never in a catch-all
 "More" bucket. Pick an existing section, or pick **+ Create a new section**

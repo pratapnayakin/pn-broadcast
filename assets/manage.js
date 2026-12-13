@@ -15,10 +15,13 @@ import {
   NEW_SECTION,
   applyEntry,
   buildEntry,
+  buildFeedUrl,
   decodeBase64,
   encodeBase64,
   removeFeed,
   serialize,
+  splitList,
+  updateEntry,
 } from './manage-core.js';
 
 const REPO = 'pratapnayakin/pn-broadcast';
@@ -36,6 +39,7 @@ const state = {
   sha: null,
   fileSha: null,
   selected: null,
+  editFilename: null,
   headBranch: null,
   prUrl: null,
   prNumber: null,
@@ -122,6 +126,7 @@ $('connect').addEventListener('click', async () => {
     state.prNumber = null;
     state.changes = [];
     state.config = JSON.parse(decodeBase64(data.content));
+    setEditMode(null);
     localStorage.setItem('pnBroadcastToken', state.token);
     $('repoLabel').textContent = `Connected to ${REPO}`;
     show($('connectMsg'), `Connected. ${state.config.feeds.length} feeds loaded.`, 'ok');
@@ -208,6 +213,7 @@ const renderList = () => {
     radio.addEventListener('change', () => {
       state.selected = radio.value;
       $('removeBtn').disabled = false;
+      $('editBtn').disabled = false;
     });
     rows.append(
       el('tr', {},
@@ -258,11 +264,14 @@ const applyForm = () =>
 $('preview').addEventListener('click', () => {
   hide($('saveMsg'));
   try {
+    const cfg = state.editFilename
+      ? updateEntry(state.config, state.editFilename, formValues())
+      : applyForm();
     show(
       $('saveMsg'),
       el('div', {},
         el('strong', { text: 'Preview of feeds.json' }),
-        el('pre', { class: 'preview', text: serialize(applyForm()) })
+        el('pre', { class: 'preview', text: serialize(cfg) })
       ),
       'ok'
     );
@@ -352,11 +361,17 @@ const pushChange = async (cfg, commitMessage, title, note) => {
 
 $('save').addEventListener('click', async () => {
   hide($('saveMsg'));
+  const editing = state.editFilename;
   let entry;
   let cfg;
   try {
-    entry = buildEntry(formValues());
-    cfg = applyForm();
+    if (editing) {
+      cfg = updateEntry(state.config, editing, formValues());
+      entry = cfg.feeds.find((feed) => feed.filename === editing);
+    } else {
+      entry = buildEntry(formValues());
+      cfg = applyForm();
+    }
   } catch (err) {
     show($('saveMsg'), err.message, 'err');
     return;
@@ -364,34 +379,30 @@ $('save').addEventListener('click', async () => {
   $('save').disabled = true;
   $('save').textContent = 'Creating...';
   const picked = $('section').value;
-  const note =
-    picked === NEW_SECTION
+  const note = editing
+    ? `Updated feed "${entry.title}"`
+    : picked === NEW_SECTION
       ? `Added feed "${entry.title}" and created a new section "${$('newSection').value.trim()}"`
       : `Added feed "${entry.title}" to the ${sectionLabel(picked)} section`;
+  const commit = `${editing ? 'Edit' : 'Add'} feed: ${entry.title}`;
   try {
-    const prUrl = await pushChange(
-      cfg,
-      `Add feed: ${entry.title}`,
-      `Add feed: ${entry.title}`,
-      note
-    );
+    const prUrl = await pushChange(cfg, commit, commit, note);
     show(
       $('saveMsg'),
       el('span', {},
         'Pull request ready: ',
         el('a', { href: prUrl, target: '_blank', rel: 'noopener', text: prUrl }),
         el('br'),
-        'Review the diff and tap Merge. The feed goes live within 30 minutes.'
+        editing
+          ? 'Review the diff and tap Merge. The change goes live within 30 minutes.'
+          : 'Review the diff and tap Merge. The feed goes live within 30 minutes.'
       ),
       'ok'
     );
-    $('title').value = '';
-    $('keywords').value = '';
-    $('url').value = '';
-    $('filter').value = '';
     $('newSection').value = '';
+    setEditMode(null);
     // The section list may have gained a new entry.
-    fillPickers(picked === NEW_SECTION ? '' : picked);
+    fillPickers(editing ? undefined : picked === NEW_SECTION ? '' : picked);
     renderList();
   } catch (err) {
     const hint =
@@ -400,7 +411,9 @@ $('save').addEventListener('click', async () => {
   } finally {
     $('save').disabled = false;
     // Once a pull request is open, further edits join it.
-    $('save').textContent = state.prUrl ? 'Add to pull request' : 'Create pull request';
+    $('save').textContent = state.editFilename
+      ? 'Save changes'
+      : state.prUrl ? 'Add to pull request' : 'Create pull request';
   }
 });
 
@@ -412,6 +425,7 @@ $('removeBtn').addEventListener('click', async () => {
   hide($('removeMsg'));
   const name = state.selected;
   if (!name) return;
+  if (state.editFilename === name) setEditMode(null);
   const cfg = removeFeed(state.config, name);
   $('removeBtn').disabled = true;
   try {
@@ -437,6 +451,7 @@ $('removeBtn').addEventListener('click', async () => {
     show($('removeMsg'), `Failed: ${err.message}`, 'err');
   } finally {
     $('removeBtn').disabled = true;
+    $('editBtn').disabled = true;
   }
 });
 
@@ -446,6 +461,7 @@ $('removeBtn').addEventListener('click', async () => {
 
 $('reset').addEventListener('click', () => {
   // Start over: forget the open pull request and reload the live config.
+  setEditMode(null);
   state.headBranch = null;
   state.prUrl = null;
   state.prNumber = null;
@@ -475,6 +491,74 @@ const syncKind = () => {
 $('kind').addEventListener('change', syncKind);
 syncKind();
 
-$('notify').addEventListener('change', () => {
+// ---------------------------------------------------------------------------
+// Edit mode
+// ---------------------------------------------------------------------------
+
+/** Shows the topic field only when push notifications are on. */
+const syncNotify = () => {
   $('topicBox').style.display = $('notify').value === 'yes' ? '' : 'none';
+};
+$('notify').addEventListener('change', syncNotify);
+
+/** Enters edit mode for an existing feed, or leaves it with null. */
+const setEditMode = (feed) => {
+  state.editFilename = feed ? feed.filename : null;
+  $('title').readOnly = !!feed;
+  $('section').disabled = !!feed;
+  $('bundle').disabled = !!feed;
+  $('editHint').style.display = feed ? '' : 'none';
+  $('cancelEdit').style.display = feed ? '' : 'none';
+  $('editorHeading').textContent = feed ? 'Step 2 - edit a feed' : 'Step 2 - add a feed';
+  $('title').value = feed ? feed.title : '';
+  $('kind').value = feed?.type === 'freehire' ? 'freehire' : feed?.url ? 'url' : 'keywords';
+  $('keywords').value = feed ? (feed.keywords || []).join('\n') : '';
+  $('url').value = feed ? (feed.url || '') : '';
+  $('maxAge').value = feed?.maxAgeDays ? String(feed.maxAgeDays) : '30';
+  $('exclude').value = feed ? (feed.exclude || []).join(', ') : '';
+  $('filter').value = feed ? (feed.filter || []).join(', ') : '';
+  $('notify').value = feed?.notify ? 'yes' : 'no';
+  $('topic').value = feed ? (feed.topic || '') : '';
+  if (feed) {
+    const cat = (state.config.categories ?? []).find((c) => (c.filenames || []).includes(feed.filename));
+    if (cat) $('section').value = cat.slug;
+  }
+  syncKind();
+  syncNotify();
+  updateSearchPreview();
+  $('save').textContent = state.editFilename
+    ? 'Save changes'
+    : state.prUrl ? 'Add to pull request' : 'Create pull request';
+};
+
+/**
+ * Shows the exact URL the engine will fetch for the current form, so a new
+ * keyword can be checked against Google News before the pull request.
+ */
+const updateSearchPreview = () => {
+  const box = $('searchPreview');
+  const url = buildFeedUrl({
+    url: $('url').value.trim(),
+    keywords: $('keywords').value.split('\n').map((line) => line.trim()).filter(Boolean),
+    exclude: splitList($('exclude').value),
+  });
+  if (!url) {
+    box.replaceChildren();
+    return;
+  }
+  box.replaceChildren(
+    document.createTextNode('Fetched URL: '),
+    el('a', { href: url, target: '_blank', rel: 'noopener', text: url })
+  );
+};
+
+$('editBtn').addEventListener('click', () => {
+  const feed = (state.config?.feeds ?? []).find((f) => f.filename === state.selected);
+  if (!feed) return;
+  setEditMode(feed);
+  $('editorCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
+$('cancelEdit').addEventListener('click', () => setEditMode(null));
+for (const id of ['keywords', 'url', 'exclude']) {
+  $(id).addEventListener('input', updateSearchPreview);
+}

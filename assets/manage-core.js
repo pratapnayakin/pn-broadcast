@@ -80,6 +80,47 @@ export const buildEntry = (fields) => {
 };
 
 /**
+ * The Google News search URL a keyword entry will fetch. Mirrors
+ * buildFeedUrl in dedup.js - test.js asserts the two stay identical.
+ * Returns '' when the entry has neither a url nor keywords.
+ */
+export const buildFeedUrl = (entry) => {
+  if (entry.url) return entry.url;
+  const keywords = Array.isArray(entry.keywords) ? entry.keywords : [];
+  if (!keywords.length) return '';
+  let query = keywords.map((keyword) => `"${keyword}"`).join(' OR ');
+  const exclude = Array.isArray(entry.exclude) ? entry.exclude : [];
+  if (exclude.length) {
+    query += ` ${exclude.map((term) => {
+      const t = String(term || '').trim();
+      return t.includes(' ') ? `-"${t}"` : `-${t}`;
+    }).join(' ')}`;
+  }
+  const params = new URLSearchParams({ q: query, hl: 'en-IN', gl: 'IN', ceid: 'IN:en' });
+  return `https://news.google.com/rss/search?${params}`;
+};
+
+/**
+ * Replaces one existing feed's settings with the form values, keeping its
+ * filename, title, description and its place in every section and bundle.
+ * Returns a new config; the input is not mutated.
+ */
+export const updateEntry = (config, filename, fields) => {
+  const cfg = structuredClone(config);
+  const index = (cfg.feeds ?? []).findIndex((feed) => feed.filename === filename);
+  if (index === -1) throw new Error(`Feed "${filename}" no longer exists. Reload the feeds.`);
+  const existing = cfg.feeds[index];
+  const entry = buildEntry({ ...fields, title: existing.title });
+  cfg.feeds[index] = {
+    ...entry,
+    filename: existing.filename,
+    title: existing.title,
+    description: existing.description ?? existing.title,
+  };
+  return cfg;
+};
+
+/**
  * Applies a new feed to a copy of the config.
  *
  * The feed always lands in a real, named category - never the "More"

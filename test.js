@@ -38,6 +38,8 @@ const {
   slugify,
   splitList,
   buildEntry,
+  buildFeedUrl: buildFeedUrlUi,
+  updateEntry,
   applyEntry,
   removeFeed,
   formatJson,
@@ -625,6 +627,69 @@ const {
   assert.throws(() => buildEntry({ ...base, title: '   ' }), /title is required/, 'a blank title is rejected');
   assert.throws(() => buildEntry({ ...base, keywords: '  \n ' }), /at least one search term/, 'a keyword feed needs a term');
   assert.throws(() => buildEntry({ ...base, kind: 'url', url: '' }), /URL is required/, 'a url feed needs a url');
+}
+
+// --- manage-core: buildFeedUrl matches the engine -------------------------
+// The manage page shows the URL the engine will fetch, so the two must agree.
+{
+  const entries = [
+    { keywords: ['Rourkela', 'Raurkela'] },
+    { keywords: ['TypeScript'], exclude: ['football', 'gold rate'] },
+    { url: 'https://example.com/rss' },
+  ];
+  for (const entry of entries) {
+    assert.strictEqual(
+      buildFeedUrlUi(entry),
+      buildFeedUrl(entry),
+      'manage page builds the same fetch URL as the engine'
+    );
+  }
+  assert.strictEqual(buildFeedUrlUi({}), '', 'no url and no keywords means no URL');
+}
+
+// --- manage-core: updateEntry ---------------------------------------------
+// Editing a feed changes its settings in place: same filename, title,
+// description, section and bundle membership.
+{
+  const config = {
+    feeds: [
+      { filename: 'rourkela', title: 'Rourkela News', description: 'Custom description', maxAgeDays: 30, keywords: ['Rourkela'] },
+      { filename: 'other', title: 'Other Feed', keywords: ['x'] },
+    ],
+    categories: [{ label: 'Rourkela', slug: 'rourkela', filenames: ['rourkela'] }],
+    bundles: [{ filename: 'rourkela-breaking', sources: ['rourkela'] }],
+  };
+  const fields = {
+    title: 'Ignored title',
+    kind: 'keywords',
+    keywords: 'Rourkela\nRaurkela',
+    url: '',
+    maxAge: '14',
+    exclude: 'gold rate',
+    filter: 'Rourkela',
+    notify: 'yes',
+    topic: 'pn-rourkela',
+  };
+  const updated = updateEntry(config, 'rourkela', fields);
+  const feed = updated.feeds[0];
+  assert.deepStrictEqual(feed.keywords, ['Rourkela', 'Raurkela'], 'keywords are updated in place');
+  assert.strictEqual(feed.filename, 'rourkela', 'filename is kept');
+  assert.strictEqual(feed.title, 'Rourkela News', 'title is kept');
+  assert.strictEqual(feed.description, 'Custom description', 'description is kept');
+  assert.strictEqual(feed.maxAgeDays, 14, 'max age is updated');
+  assert.deepStrictEqual(feed.exclude, ['gold rate'], 'exclude is updated');
+  assert.deepStrictEqual(feed.filter, ['Rourkela'], 'filter is updated');
+  assert.strictEqual(feed.notify, true, 'notify is updated');
+  assert.strictEqual(feed.topic, 'pn-rourkela', 'topic is updated');
+  assert.strictEqual(updated.feeds.length, 2, 'no feed is added or removed');
+  assert.strictEqual(updated.categories[0].filenames[0], 'rourkela', 'section membership is untouched');
+  assert.strictEqual(updated.bundles[0].sources[0], 'rourkela', 'bundle membership is untouched');
+  assert.deepStrictEqual(config.feeds[0].keywords, ['Rourkela'], 'the original config is not mutated');
+  assert.throws(
+    () => updateEntry(config, 'missing', fields),
+    /no longer exists/,
+    'an unknown feed is reported clearly'
+  );
 }
 
 // --- manage-core: applyEntry -----------------------------------------------

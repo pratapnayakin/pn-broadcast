@@ -128,7 +128,8 @@
     </div>
 
     <div class="card" id="editorCard" style="display:none">
-      <h2 style="margin-top:0">Step 2 - add a feed</h2>
+      <h2 style="margin-top:0" id="editorHeading">Step 2 - add a feed</h2>
+      <p class="hint" id="editHint" style="display:none">Editing an existing feed. Title, file name and section stay the same; keywords and filters can change.</p>
       <label for="title">Feed title</label>
       <input type="text" id="title" placeholder="Rourkela Power Cuts">
       <label for="kind">Source type</label>
@@ -147,6 +148,7 @@
         <label for="url">Feed URL</label>
         <input type="text" id="url" placeholder="https://example.com/feed">
       </div>
+      <p class="hint" id="searchPreview"></p>
       <div class="row">
         <div>
           <label for="section">Section on the site</label>
@@ -196,6 +198,7 @@
       <div class="actions">
         <button class="primary" id="save">Create pull request</button>
         <button id="preview">Preview change</button>
+        <button id="cancelEdit" style="display:none">Cancel edit</button>
         <button id="reset" style="display:none">Start a new pull request</button>
       </div>
       <div class="msg" id="saveMsg" aria-live="polite"></div>
@@ -208,6 +211,7 @@
         <tbody id="feedRows"></tbody>
       </table>
       <div class="actions">
+        <button id="editBtn" disabled>Edit selected feed</button>
         <button id="removeBtn" disabled>Remove selected feed</button>
       </div>
       <div class="msg" id="removeMsg" aria-live="polite"></div>
