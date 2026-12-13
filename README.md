@@ -59,7 +59,9 @@ Archive pages, one per category, every story in it:
 |---|---|
 | Rourkela | https://pratapnayakin.github.io/pn-broadcast/category-rourkela.html |
 | Odisha | https://pratapnayakin.github.io/pn-broadcast/category-odisha.html |
-| AI and WebDev | https://pratapnayakin.github.io/pn-broadcast/category-ai-and-webdev.html |
+| Bhubaneswar | https://pratapnayakin.github.io/pn-broadcast/category-bhubaneswar.html |
+| AI | https://pratapnayakin.github.io/pn-broadcast/category-ai.html |
+| WebDev | https://pratapnayakin.github.io/pn-broadcast/category-webdev.html |
 | Jobs | https://pratapnayakin.github.io/pn-broadcast/category-jobs.html |
 | India and World | https://pratapnayakin.github.io/pn-broadcast/category-india-and-world.html |
 | Breaking (all bundles) | https://pratapnayakin.github.io/pn-broadcast/category-breaking.html |
@@ -111,7 +113,12 @@ how feeds are added without editing JSON.
 | File | Purpose |
 |---|---|
 | `feeds.json` | **The config.** Feeds (keywords or full URLs), optional bundles, and the category list. Edited by hand or through the manage page. |
-| `assets/manage.html` | The manage page markup and styles. Copied to `public/manage.html` on every build. |
+| `archive.json` | Removed topics and feeds, kept whole so the manage page can restore them. The engine never reads it - nothing in it is fetched. |
+| `assets/manage.html` | The manage page markup. Copied to `public/manage.html` on every build. |
+| `assets/manage.css` | Styles for the manage page. Copied to `public/manage.css`. |
+| `assets/site.css` | Shared styles for the index and archive pages. Copied to `public/site.css`. |
+| `assets/site.js` | Shared browser script (local build time). Copied to `public/site.js`. |
+| `assets/index.js` | Index-page script: tabs, sub-topic filter, collapsible sections, manage drawer. Copied to `public/index.js`. |
 | `assets/manage.js` | The manage page browser code: DOM wiring and the GitHub API calls. Copied to `public/manage.js`. |
 | `assets/manage-core.js` | The manage page's pure logic (build a feed entry, apply it to a config, write it back). Unit tested by `test.js`. |
 | `assets/package.json` | Marks `assets/` as ES modules for Node, so `test.js` can `require()` the core module. Not published. |
@@ -225,6 +232,31 @@ An explicit `url` always wins over `keywords`.
 - Optional: `"type": "freehire"` reads a freehire.me JSON search endpoint
   instead of RSS. See the job feeds section below.
 
+### Regional languages
+
+Titles in any script are kept as-is and rendered with per-OS fallbacks, no
+webfont download: Nirmala UI on Windows, the Noto families on Linux and
+Android, the Sangam families on macOS. Feed text uses `dir="auto"`, so RTL
+languages such as Urdu or Arabic render in the right direction, and line
+heights leave room for Indic vowel signs above and below the baseline.
+
+Keyword feeds search the English/India edition by default. For a
+regional-language edition, set `locale` on that feed with the `hl`/`gl`/`ceid`
+values Google News uses:
+
+```json
+{
+  "filename": "odisha-odia",
+  "title": "Odisha News in Odia",
+  "description": "Odia-language local news",
+  "keywords": ["ଓଡିଶା", "ରାଉରକେଲା"],
+  "locale": { "hl": "or-IN", "gl": "IN", "ceid": "IN:or" }
+}
+```
+
+The manage page keeps fields it does not edit (like `locale`) when a feed is
+updated.
+
 ### Bundles - several feeds merged into one link
 
 A bundle merges the deduped output of other feeds into one extra RSS file,
@@ -261,7 +293,6 @@ them:
     "label": "Rourkela",
     "slug": "rourkela",
     "accent": "#e86a17",
-    "full": false,
     "filenames": ["rourkela", "rourkela-crime", "rourkela-weather"]
   }
 ]
@@ -270,8 +301,9 @@ them:
 - `label` - the heading shown on the page
 - `slug` - becomes `category-<slug>.html`, the archive page for that section
 - `accent` - the colour used for that section
-- `full` - `true` makes the section span the full page width (the Breaking
-  bundles at the top do this)
+- `hidden` - `true` keeps the section and its feeds in feeds.json but removes
+  it from the site: no tab, no archive page, nothing in Top Stories. Use it to
+  pause a topic instead of deleting it
 - `filenames` - the feeds and bundles shown in this section
 
 Order in this array = order on the page. Every feed in `filenames` must
@@ -331,10 +363,23 @@ requests: read and write**. Nothing else.
 
 **To edit a feed (for example, to add a keyword):** pick it in the table,
 press **Edit selected feed**, change the keywords, filters or age limit, then
-save and merge the pull request. The title, file name and section stay the
-same, so every existing subscription keeps working. While you type, the form
+save and merge the pull request. The title and file name stay the same, so
+every existing subscription keeps working; changing the section moves the
+feed into that topic. While you type, the form
 shows the exact Google News URL it will fetch - open it to check that the new
 keyword actually returns stories before you merge.
+
+**To add, rename or remove a topic (a tab):** press **+ Add topic**, or select
+a topic in the tree and press **Edit selected**. Renaming keeps the topic id,
+so archive URLs keep working. Removing a topic never deletes its feeds - they
+move to the "More" section until you place them in another topic. A removal can
+be undone with **Undo last remove** - it pushes the inverse change onto the same
+pull request.
+
+Removed topics and feeds are also kept whole in `archive.json` and listed under
+**Archive** at the bottom of the tree, each with a **Restore** button. Restoring
+puts the entry back and removes it from the archive, in the same pull request.
+Feeds in the archive are never fetched.
 
 **To change several feeds at once:** every edit joins the same pull request.
 Press **Start a new pull request** when you want a fresh one.

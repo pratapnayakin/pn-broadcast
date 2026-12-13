@@ -66,6 +66,9 @@ const SIMILARITY_THRESHOLD = 0.45;
 // How many headlines per feed the index page shows. The full list stays in
 // each XML feed; the index is a scannable summary so the file stays small.
 const INDEX_HEADLINES_PER_FEED = 10;
+// How many of those are visible before the "show more" button: the rest are
+// in the page but hidden until asked for.
+const INDEX_COMPACT_ITEMS = 3;
 
 // Per-feed fetch guard. Pure Node, no library option needed.
 // TIMEOUT per attempt, RETRIES extra tries on fail or timeout.
@@ -95,7 +98,12 @@ function buildFeedUrl(feed) {
     });
     query += ` ${parts.join(' ')}`;
   }
-  const params = new URLSearchParams({ q: query, ...GOOGLE_NEWS_LOCALE });
+  // Per-feed locale, e.g. { "hl": "or-IN", "gl": "IN", "ceid": "IN:or" } for
+  // Odia-language results. Defaults to the English/India locale above.
+  const locale = feed.locale && typeof feed.locale === 'object'
+    ? feed.locale
+    : GOOGLE_NEWS_LOCALE;
+  const params = new URLSearchParams({ q: query, ...locale });
   return `${GOOGLE_NEWS_SEARCH}?${params}`;
 }
 
@@ -342,10 +350,18 @@ function filterByTitle(items, filterWords) {
   });
 }
 
+// Sorting calls dateValue O(n log n) times per list. Parsing the same date
+// string over and over is the only repeated cost in that path, so each item's
+// epoch value is computed once and kept for the life of the object.
+const DATE_VALUES = new WeakMap();
+
 /** Milliseconds since epoch for sorting, or 0 when the item has no usable date. */
 function dateValue(item) {
+  if (DATE_VALUES.has(item)) return DATE_VALUES.get(item);
   const date = new Date(item.pubDate || item.isoDate || '');
-  return Number.isNaN(date.getTime()) ? 0 : date.getTime();
+  const value = Number.isNaN(date.getTime()) ? 0 : date.getTime();
+  DATE_VALUES.set(item, value);
+  return value;
 }
 
 // ---------------------------------------------------------------------------
@@ -447,50 +463,93 @@ function buildRssXml(feed, items) {
 // category spans the full width (breaking bundles on top). Each category
 // also gets its own archive page with every story in it.
 
-/** One feed card: title, description, top headlines. "big" enlarges headlines (breaking). */
-function renderFeedCard(result, big) {
+/** One feed card: title, description, top headlines. */
+function renderFeedCard(result) {
   const feed = result.feed;
   const shown = result.items.slice(0, INDEX_HEADLINES_PER_FEED);
   const rows = shown
-    .map((item) => {
+    .map((item, index) => {
       const pub = item.pubDate || item.isoDate || '';
       const publisher = publisherOf(item);
       const meta = [publisher, relativeTime(pub)].filter(Boolean).join(' | ');
+      const extra = index >= INDEX_COMPACT_ITEMS;
       return `
-          <li>
-            <a class="headline" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
-            ${meta ? `<span class="meta">${escapeText(meta)}</span>` : ''}
+          <li${extra ? ' class="feed-extra" hidden' : ''}>
+            <a class="headline" dir="auto" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
+            ${meta ? `<span class="meta" dir="auto">${escapeText(meta)}</span>` : ''}
           </li>`;
     })
     .join('');
+  const extraCount = Math.max(0, shown.length - INDEX_COMPACT_ITEMS);
+  const more = extraCount
+    ? `<button type="button" class="feed-more" aria-expanded="false" data-more="${extraCount}">Show ${extraCount} more</button>`
+    : '';
 
   return `
-        <section class="feed${big ? ' big' : ''}">
-          <h3>
-            <a href="${escapeText(feed.filename)}.xml">${escapeText(feed.title)}</a>
+        <section class="feed" data-feed="${escapeText(feed.filename)}">
+          <div class="feed-head">
+            <h3 dir="auto">
+              <a href="${escapeText(feed.filename)}.xml">${escapeText(feed.title)}</a>
+            </h3>
             <span class="count">top ${shown.length} of ${result.items.length} unique</span>
-          </h3>
-          <p class="desc">${escapeText(feed.description)}</p>
+          </div>
+          <p class="desc" dir="auto">${escapeText(feed.description)}</p>
           <ul>${rows}
           </ul>
+          ${more}
         </section>`;
 }
 
-/** One category block: header plus a grid of feed cards. Empty feeds are hidden. */
+/**
+ * Per-section drill-down: one chip per feed (a select on narrow screens), so
+ * a broad topic like Odisha can be narrowed to one source. Filters the cards
+ * in the browser only; the XML feeds are untouched.
+ */
+function renderSubnav(cat, results) {
+  if (results.length < 2) return '';
+  const chips = results
+    .map((r) => `<button type="button" class="chip" data-feed="${escapeText(r.feed.filename)}">${escapeText(r.feed.title)}<span class="chip-count">${r.items.length}</span></button>`)
+    .join('');
+  const options = results
+    .map((r) => `<option value="${escapeText(r.feed.filename)}">${escapeText(r.feed.title)} (${r.items.length})</option>`)
+    .join('');
+  return `
+        <div class="subnav" data-subnav="${escapeText(cat.slug)}" role="group" aria-label="Filter ${escapeText(cat.label)} by feed">
+          <span class="subnav-label" aria-hidden="true">Feeds</span>
+          <div class="chips">
+            <button type="button" class="chip active" data-feed="">All</button>
+            ${chips}
+          </div>
+          <select class="subnav-select" aria-label="Filter ${escapeText(cat.label)} feeds">
+            <option value="">All ${escapeText(cat.label)}</option>
+            ${options}
+          </select>
+        </div>`;
+}
+
+/** One category block: a collapsible box with the feed cards inside. */
 function renderCategory(cat, results, totalItems) {
   const nonEmpty = results.filter((r) => r.items.length > 0);
   if (nonEmpty.length === 0) return '';
-  const cards = nonEmpty.map((r) => renderFeedCard(r, cat.full)).join('\n');
+  const cards = nonEmpty.map((r) => renderFeedCard(r)).join('\n');
+  const slug = escapeText(cat.slug);
   const allLink = totalItems
-    ? `<a class="all-link" href="category-${escapeText(cat.slug)}.html">All ${totalItems} stories</a>`
+    ? `<a class="all-link" href="category-${slug}.html">All ${totalItems} stories</a>`
     : '';
   return `
-      <section class="category" id="cat-${escapeText(cat.slug)}" data-cat="${escapeText(cat.slug)}" style="--cat:${escapeText(cat.accent)}">
+      <section class="category" id="cat-${slug}" data-cat="${slug}" style="--cat:${escapeText(cat.accent)}">
         <div class="cat-head">
-          <h2>${escapeText(cat.label)}</h2>
+          <h2 dir="auto">
+            <button type="button" class="cat-toggle" aria-expanded="true" aria-controls="cat-body-${slug}">
+              <span class="chevron" aria-hidden="true"></span>${escapeText(cat.label)}
+            </button>
+          </h2>
           ${allLink}
         </div>
-        <div class="grid${cat.full ? ' full' : ''}">${cards}
+        <div class="cat-body" id="cat-body-${slug}">
+          ${renderSubnav(cat, nonEmpty)}
+          <div class="grid">${cards}
+          </div>
         </div>
       </section>`;
 }
@@ -498,14 +557,20 @@ function renderCategory(cat, results, totalItems) {
 /** Sticky tab bar. Plain anchors scroll without JS; the inline script below
  * upgrades them to filter tabs. */
 function renderTabs(cats) {
-  const tabs = [{ slug: 'all', label: 'All' }]
-    .concat(cats.map((c) => ({ slug: c.slug, label: c.label })));
+  const tabs = [{ slug: 'all', label: 'All', accent: '' }]
+    .concat(cats.map((c) => ({ slug: c.slug, label: c.label, accent: c.accent || '' })));
   const links = tabs
-    .map((t) => `<a href="#${t.slug === 'all' ? 'top' : `cat-${escapeText(t.slug)}`}" data-tab="${escapeText(t.slug)}">${escapeText(t.label)}</a>`)
+    .map((t) => {
+      const attrs = t.accent
+        ? ` style="--cat:${escapeText(t.accent)}"`
+        : ' class="tab-all"';
+      return `<a href="#${t.slug === 'all' ? 'top' : `cat-${escapeText(t.slug)}`}" data-tab="${escapeText(t.slug)}" dir="auto"${attrs}><span class="tab-dot"></span>${escapeText(t.label)}</a>`;
+    })
     .join('\n          ');
   return `
       <nav class="tabs">
           ${links}
+          <button type="button" class="tabs-action" id="toggleAll">Collapse all</button>
       </nav>`;
 }
 
@@ -605,25 +670,6 @@ function updatedTime() {
   return `<time class="updated-time" datetime="${now.toISOString()}">${now.toUTCString()}</time>`;
 }
 
-// Converts every <time class="updated-time"> to the reader's local timezone.
-// The page is static, so this has to happen in the browser.
-const LOCAL_TIME_SCRIPT = `
-<script>
-(() => {
-  const format = new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  });
-  for (const el of document.querySelectorAll('time.updated-time')) {
-    const when = new Date(el.getAttribute('datetime'));
-    if (Number.isNaN(when.getTime())) continue;
-    el.textContent = format.format(when);
-    el.title = when.toUTCString();
-  }
-})();
-</script>
-`;
-
 /**
  * One archive page per category: every story in that category, newest first.
  * The front page stays a scannable summary; this is the full list.
@@ -636,8 +682,8 @@ function buildArchiveHtml(cat, items) {
       const meta = [publisher, relativeTime(pub)].filter(Boolean).join(' | ');
       return `
           <li>
-            <a class="headline" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
-            ${meta ? `<span class="meta">${escapeText(meta)}</span>` : ''}
+            <a class="headline" dir="auto" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
+            ${meta ? `<span class="meta" dir="auto">${escapeText(meta)}</span>` : ''}
           </li>`;
     })
     .join('');
@@ -651,25 +697,25 @@ function buildArchiveHtml(cat, items) {
   <meta name="description" content="All ${escapeText(String(items.length))} ${escapeText(cat.label)} stories, deduplicated. PN Broadcast.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23e86a17'/><circle cx='10' cy='22' r='3' fill='white'/><path d='M6 14a10 10 0 0 1 10 10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/><path d='M6 7a17 17 0 0 1 17 17' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/></svg>">
   <title>${escapeText(cat.label)} - all stories - PN Broadcast</title>
-  <style>${PAGE_CSS}</style>
+  <link rel="stylesheet" href="site.css">
 </head>
 <body>
   <div class="wrap" id="top">
-    <header class="masthead">
-      <h1 class="brand">${escapeText(cat.label)}</h1>
+    <header class="masthead archive-head" style="--cat:${escapeText(cat.accent)}">
+      <h1 class="brand" dir="auto">${escapeText(cat.label)}</h1>
       <p class="tagline">All ${items.length} stories, deduplicated. Updated ${updated}.</p>
       <div class="mast-row">
-        <a class="subscribe" href="./">Back to PN Broadcast</a>
-        <a class="all-link" href="feeds.opml">Subscribe to all feeds</a>
+        <a class="all-link" href="./">Back to PN Broadcast</a>
+        <a class="subscribe" href="feeds.opml">Subscribe to all feeds</a>
       </div>
     </header>
-    <section class="archive">
+    <main class="archive">
       <ul>${rows}
       </ul>
-    </section>
+    </main>
     <footer>Generated by PN Broadcast. Personal project, view-only.</footer>
   </div>
-${LOCAL_TIME_SCRIPT}
+<script src="site.js"></script>
 </body>
 </html>`;
 }
@@ -684,8 +730,8 @@ ${LOCAL_TIME_SCRIPT}
       const meta = [publisher, w.source, relativeTime(pub)].filter(Boolean).join(' | ');
       return `
           <li>
-            <a class="hero-headline" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
-            ${meta ? `<span class="meta">${escapeText(meta)}</span>` : ''}
+            <a class="hero-headline" dir="auto" href="${escapeText(safeLink(item.link))}">${escapeText(displayTitle(item))}</a>
+            ${meta ? `<span class="meta" dir="auto">${escapeText(meta)}</span>` : ''}
           </li>`;
     })
     .join('');
@@ -697,140 +743,6 @@ ${LOCAL_TIME_SCRIPT}
       </section>`;
 }
 
-// Shared styles for the index page and the category archive pages.
-const PAGE_CSS = `
-    :root {
-      --bg: #fafafa;
-      --fg: #1a1a1a;
-      --muted: #6b7280;
-      --card: #ffffff;
-      --border: #e5e7eb;
-      --accent: #e86a17;
-      --font-head: Georgia, 'Times New Roman', serif;
-      --font-body: system-ui, -apple-system, 'Segoe UI', sans-serif;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #101418;
-        --fg: #e7e9ec;
-        --muted: #9aa3ad;
-        --card: #171c22;
-        --border: #262d35;
-      }
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: var(--font-body);
-      background: var(--bg);
-      color: var(--fg);
-      line-height: 1.5;
-    }
-    .wrap { max-width: 74rem; margin: 0 auto; padding: 0 1.25rem 4rem; }
-    .masthead { padding: 2rem 0 1.25rem; border-bottom: 1px solid var(--border); }
-    .brand { font-family: var(--font-head); font-size: 1.9rem; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
-    .tagline { color: var(--muted); margin: 0.25rem 0 0; }
-    .mast-row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; margin-top: 0.9rem; }
-    .updated { color: var(--muted); font-size: 0.9rem; }
-    .subscribe {
-      display: inline-block;
-      background: var(--accent);
-      color: #fff;
-      text-decoration: none;
-      padding: 0.45rem 0.95rem;
-      border-radius: 6px;
-      font-size: 0.9rem;
-      font-weight: 600;
-    }
-    .tabs {
-      position: sticky;
-      top: 0;
-      z-index: 10;
-      background: var(--bg);
-      padding: 0.6rem 0;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.4rem;
-    }
-    .tabs a {
-      color: var(--muted);
-      text-decoration: none;
-      font-size: 0.85rem;
-      font-weight: 600;
-      padding: 0.35rem 0.7rem;
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      background: var(--card);
-    }
-    .tabs a.active { color: #fff; background: var(--accent); border-color: var(--accent); }
-    .hero { margin-top: 1.5rem; }
-    .hero-label {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      font-size: 0.95rem;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--muted);
-      margin: 0 0 0.5rem;
-    }
-    .hero-label::before { content: ''; width: 5px; height: 1.05em; background: var(--accent); border-radius: 2px; }
-    .hero-list { list-style: none; margin: 0; padding: 0; }
-    .hero-list li { padding: 0.8rem 0; border-bottom: 1px solid var(--border); }
-    .hero-list li:first-child { padding-top: 0.25rem; }
-    .hero-list a.hero-headline {
-      font-family: var(--font-head);
-      font-size: 1.35rem;
-      line-height: 1.3;
-      color: var(--fg);
-      text-decoration: none;
-      display: block;
-    }
-    .hero-list a.hero-headline:hover { text-decoration: underline; }
-    .category { margin-top: 2.25rem; }
-    .category h2 {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      font-size: 0.95rem;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--muted);
-      margin: 0 0 0.75rem;
-    }
-    .category h2::before { content: ''; width: 5px; height: 1.05em; background: var(--cat); border-radius: 2px; }
-    .cat-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.75rem; }
-    .cat-head h2 { margin: 0 0 0.75rem; }
-    .all-link { color: var(--accent); font-size: 0.85rem; font-weight: 600; text-decoration: none; }
-    .all-link:hover { text-decoration: underline; }
-    .grid { display: grid; grid-template-columns: 1fr; gap: 1.25rem; }
-    @media (min-width: 900px) {
-      .grid { grid-template-columns: 1fr 1fr; }
-      .grid.full { grid-template-columns: 1fr; }
-    }
-    .feed { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.1rem; }
-    .feed h3 { margin: 0 0 0.15rem; font-size: 1.05rem; }
-    .feed h3 a { color: var(--fg); text-decoration: none; }
-    .feed h3 a:hover { text-decoration: underline; }
-    .feed .count { color: var(--muted); font-size: 0.8rem; font-weight: normal; margin-left: 0.4rem; }
-    .feed .desc { color: var(--muted); font-size: 0.85rem; margin: 0 0 0.6rem; }
-    .feed ul { list-style: none; margin: 0; padding: 0; }
-    .feed li { padding: 0.5rem 0; border-top: 1px solid var(--border); }
-    .feed li:first-child { border-top: 0; }
-    .feed li a.headline { color: var(--fg); text-decoration: none; font-family: var(--font-head); font-size: 0.98rem; line-height: 1.35; }
-    .feed li a.headline:hover { text-decoration: underline; }
-    .feed.big li a.headline { font-size: 1.12rem; }
-    .feed .meta { display: block; color: var(--muted); font-size: 0.78rem; margin-top: 0.15rem; }
-    .archive { margin-top: 1.5rem; }
-    .archive ul { list-style: none; margin: 0; padding: 0; }
-    .archive li { padding: 0.6rem 0; border-bottom: 1px solid var(--border); }
-    .archive li a.headline { color: var(--fg); text-decoration: none; font-family: var(--font-head); font-size: 1rem; line-height: 1.35; }
-    .archive li a.headline:hover { text-decoration: underline; }
-    .archive .meta { display: block; color: var(--muted); font-size: 0.78rem; margin-top: 0.15rem; }
-    footer { margin-top: 3rem; color: var(--muted); font-size: 0.85rem; text-align: center; }
-    footer a { color: var(--muted); }
-`;
 
 /**
  * Builds the index page and one archive page per category.
@@ -844,10 +756,21 @@ function buildPages(results, categories) {
 
   // A config without categories is allowed: every feed falls into "More".
   const cats = Array.isArray(categories) ? categories : [];
+  // Hidden topics stay in feeds.json (and keep their feeds out of "More")
+  // but are not rendered at all.
+  const visibleCats = cats.filter((cat) => !cat.hidden);
+  // Feeds (or bundles) that live only in hidden topics are hidden from the
+  // hero too - otherwise a paused topic would still surface in Top Stories.
+  const hiddenOnly = new Set(
+    cats
+      .filter((cat) => cat.hidden)
+      .flatMap((cat) => cat.filenames || [])
+      .filter((name) => !visibleCats.some((cat) => (cat.filenames || []).includes(name)))
+  );
   const sections = [];
   const shownCats = [];
   const archives = [];
-  for (const cat of cats) {
+  for (const cat of visibleCats) {
     const catResults = (cat.filenames || []).map((f) => byFilename[f]).filter(Boolean);
     if (catResults.length > 0) {
       const items = buildCategoryItems(cat, byFilename);
@@ -874,7 +797,7 @@ function buildPages(results, categories) {
   }
 
   const updated = updatedTime();
-  const hero = renderHero(buildHero(results));
+  const hero = renderHero(buildHero(results.filter((r) => !hiddenOnly.has(r.feed.filename))));
   const tabs = renderTabs(shownCats);
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -884,51 +807,45 @@ function buildPages(results, categories) {
   <meta name="description" content="PN Broadcast - deduped RSS feeds for Rourkela, Odisha, AI and web dev. Same story, many publishers, one headline.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23e86a17'/><circle cx='10' cy='22' r='3' fill='white'/><path d='M6 14a10 10 0 0 1 10 10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/><path d='M6 7a17 17 0 0 1 17 17' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/></svg>">
   <title>PN Broadcast</title>
-  <style>${PAGE_CSS}</style>
+  <link rel="stylesheet" href="site.css">
 </head>
 <body>
   <div class="wrap" id="top">
     <header class="masthead">
-      <h1 class="brand">PN Broadcast</h1>
+      <div class="mast-top">
+        <h1 class="brand">
+          <svg class="brand-mark" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#e86a17"/><circle cx="10" cy="22" r="3" fill="#fff"/><path d="M6 14a10 10 0 0 1 10 10" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M6 7a17 17 0 0 1 17 17" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
+          PN Broadcast
+        </h1>
+        <button class="menu-btn" id="menuBtn" aria-label="Open the feed manager" aria-expanded="false" aria-controls="sidePanel">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          Manage
+        </button>
+      </div>
       <p class="tagline">Same story, many publishers - one headline.</p>
       <div class="mast-row">
-        <span class="updated">Updated ${updated}</span>
+        <span class="updated"><span class="live-dot" aria-hidden="true"></span>Updated ${updated}</span>
         <a class="subscribe" href="feeds.opml">Subscribe to all feeds</a>
       </div>
     </header>
-    ${tabs}
-    ${hero}
-    ${sections.join('\n')}
-    <footer>Generated by PN Broadcast. Personal project, view-only. <a href="manage.html">Manage feeds</a></footer>
+    <main>
+      ${tabs}
+      ${hero}
+      ${sections.join('\n')}
+    </main>
+    <footer>Generated by PN Broadcast. Personal project, view-only.</footer>
   </div>
-<script>
-(() => {
-  const tabs = [...document.querySelectorAll('.tabs a')];
-  const sections = [...document.querySelectorAll('.category')];
-  const show = (name) => {
-    for (const tab of tabs) {
-      tab.classList.toggle('active', tab.getAttribute('data-tab') === name);
-    }
-    for (const section of sections) {
-      const visible = name === 'all' || section.getAttribute('data-cat') === name;
-      section.style.display = visible ? '' : 'none';
-    }
-  };
-  for (const tab of tabs) {
-    tab.addEventListener('click', (event) => {
-      event.preventDefault();
-      const name = tab.getAttribute('data-tab');
-      show(name);
-      try { history.replaceState(null, '', '#' + name); } catch { /* older browsers */ }
-    });
-  }
-  const raw = (location.hash || '#all').slice(1);
-  const initial = raw.startsWith('cat-') ? raw.slice(4) : raw;
-  const known = tabs.some((tab) => tab.getAttribute('data-tab') === initial);
-  show(known ? initial : 'all');
-})();
-</script>
-${LOCAL_TIME_SCRIPT}
+  <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+  <aside class="drawer" id="sidePanel" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true">
+    <div class="drawer-head">
+      <h2 id="drawerTitle">Manage feeds</h2>
+      <button class="drawer-close" id="drawerClose" aria-label="Close the feed manager">Close</button>
+    </div>
+    <p class="drawer-hint">Add, edit or remove feeds and topics. Changes open a pull request you review and merge on GitHub.</p>
+    <div class="drawer-slot" id="manageSlot"></div>
+  </aside>
+<script src="site.js"></script>
+<script src="index.js"></script>
 </body>
 </html>`;
   return { html, archives };
@@ -1158,12 +1075,12 @@ async function main() {
     console.log(`Wrote index.html + ${pages.archives.length} category archive pages.`);
   }
 
-  // The manage UI is a static page kept in assets/ and copied here, since
-  // public/ is gitignored and rebuilt from scratch on every run. It is
-  // copied even if every feed failed, so the page stays reachable.
-  // manage.js imports manage-core.js, so both must be copied next to
-  // each other for the relative import to resolve.
-  for (const name of ['manage.html', 'manage.js', 'manage-core.js']) {
+  // Static assets (the manage UI and the site's CSS/JS) are kept in assets/
+  // and copied here, since public/ is gitignored and rebuilt from scratch on
+  // every run. They are copied even if every feed failed, so the pages stay
+  // reachable. manage.js imports manage-core.js, so both must be copied next
+  // to each other for the relative import to resolve.
+  for (const name of ['manage.html', 'manage.css', 'manage.js', 'manage-core.js', 'site.css', 'site.js', 'index.js']) {
     const src = path.join(__dirname, 'assets', name);
     if (fs.existsSync(src)) {
       fs.copyFileSync(src, path.join(OUTPUT_DIR, name));
