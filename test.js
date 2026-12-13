@@ -50,6 +50,7 @@ const {
   applySection,
   removeSection,
   moveFeedToSection,
+  moveFeedInSection,
   applyBundle,
   updateBundle,
   removeBundle,
@@ -1148,6 +1149,33 @@ const {
   assert.deepStrictEqual(archive.bundles[0].entry, bundle, 'the whole bundle is kept');
   assert.strictEqual(archive.bundles[0].section, 'one', 'its section is kept');
   assert.strictEqual(removeArchivedBundle(archive, 0).bundles.length, 0, 'a restored bundle leaves the archive');
+}
+
+// --- manage-core: reordering ---------------------------------------------
+// The order of a section's list is the display order.
+{
+  const config = {
+    feeds: [],
+    categories: [{ label: 'One', slug: 'one', filenames: ['a', 'b', 'c'] }],
+    bundles: [],
+  };
+  const up = moveFeedInSection(config, 'one', 'b', -1);
+  assert.deepStrictEqual(up.categories[0].filenames, ['b', 'a', 'c'], 'an entry moves up');
+  const down = moveFeedInSection(config, 'one', 'b', 1);
+  assert.deepStrictEqual(down.categories[0].filenames, ['a', 'c', 'b'], 'an entry moves down');
+  assert.deepStrictEqual(
+    moveFeedInSection(config, 'one', 'a', -1).categories[0].filenames,
+    ['a', 'b', 'c'],
+    'moving past the top is a no-op'
+  );
+  assert.deepStrictEqual(
+    moveFeedInSection(config, 'one', 'c', 1).categories[0].filenames,
+    ['a', 'b', 'c'],
+    'moving past the bottom is a no-op'
+  );
+  assert.deepStrictEqual(config.categories[0].filenames, ['a', 'b', 'c'], 'the original config is not mutated');
+  assert.throws(() => moveFeedInSection(config, 'missing', 'a', 1), /no longer exists/, 'an unknown section is reported');
+  assert.throws(() => moveFeedInSection(config, 'one', 'zz', 1), /is not in section/, 'an unknown entry is reported');
 }
 
 // --- manage-core: archive ------------------------------------------------

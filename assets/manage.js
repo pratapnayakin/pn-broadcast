@@ -24,6 +24,7 @@ import {
   buildFeedUrl,
   decodeBase64,
   encodeBase64,
+  moveFeedInSection,
   moveFeedToSection,
   removeArchivedBundle,
   removeArchivedFeed,
@@ -271,10 +272,22 @@ const sectionLabel = (slug) => {
 const isSelected = (kind, id) =>
   state.selected?.kind === kind && state.selected?.id === id;
 
+/** Enables the move buttons only when the selected entry has room to move. */
+const syncMoveButtons = () => {
+  const selected = state.selected;
+  const section = selected
+    ? (state.config?.categories ?? []).find((cat) => (cat.filenames || []).includes(selected.id))
+    : null;
+  const index = section && selected ? (section.filenames || []).indexOf(selected.id) : -1;
+  $('moveUp').disabled = index <= 0;
+  $('moveDown').disabled = index === -1 || index >= (section.filenames || []).length - 1;
+};
+
 const selectRow = (kind, id) => {
   state.selected = { kind, id };
   $('editBtn').disabled = false;
   $('removeBtn').disabled = false;
+  syncMoveButtons();
   renderList();
 };
 
@@ -925,6 +938,38 @@ const restoreBundle = async (index) => {
     show($('removeMsg'), `Failed to restore: ${err.message}`, 'err');
   }
 };
+
+// ---------------------------------------------------------------------------
+// Reorder
+// ---------------------------------------------------------------------------
+
+/** Moves the selected entry one place up (-1) or down (1) in its section. */
+const moveSelected = async (delta) => {
+  const selected = state.selected;
+  if (!selected) return;
+  const section = (state.config.categories ?? []).find(
+    (cat) => (cat.filenames || []).includes(selected.id)
+  );
+  if (!section) return;
+  const index = (section.filenames || []).indexOf(selected.id);
+  const target = index + delta;
+  if (index === -1 || target < 0 || target >= section.filenames.length) return;
+  try {
+    const cfg = moveFeedInSection(state.config, section.slug, selected.id, delta);
+    await pushChange(
+      cfg,
+      `Reorder: ${selected.id}`,
+      `Reorder: ${selected.id}`,
+      `Moved "${selected.id}" ${delta < 0 ? 'up' : 'down'} in ${section.label}`
+    );
+    renderList();
+    syncMoveButtons();
+  } catch (err) {
+    show($('removeMsg'), `Failed to move: ${err.message}`, 'err');
+  }
+};
+$('moveUp').addEventListener('click', () => moveSelected(-1));
+$('moveDown').addEventListener('click', () => moveSelected(1));
 
 // ---------------------------------------------------------------------------
 // Reset

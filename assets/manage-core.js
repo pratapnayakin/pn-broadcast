@@ -248,6 +248,24 @@ export const moveFeedToSection = (config, filename, slug) => {
 };
 
 /**
+ * Moves an entry one place up or down inside a section's list. That list is
+ * the display order. Returns a new config; moving past either end is a no-op.
+ */
+export const moveFeedInSection = (config, slug, filename, delta) => {
+  const cfg = structuredClone(config);
+  const cat = (cfg.categories ?? []).find((c) => c.slug === slug);
+  if (!cat) throw new Error(`Section "${slug}" no longer exists. Reload the feeds.`);
+  const list = cat.filenames ?? [];
+  const index = list.indexOf(filename);
+  if (index === -1) throw new Error(`"${filename}" is not in section "${slug}".`);
+  const target = index + delta;
+  if (target < 0 || target >= list.length) return cfg;
+  [list[target], list[index]] = [list[index], list[target]];
+  cat.filenames = list;
+  return cfg;
+};
+
+/**
  * Removes a section. Its feeds are NOT removed: they stay in the feed list
  * and appear under "More" on the site until they are put in another section.
  */
