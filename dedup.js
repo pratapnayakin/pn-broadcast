@@ -1287,12 +1287,33 @@ async function main() {
     console.log(`Wrote index.html + ${pages.archives.length} category archive pages.`);
   }
 
-  // Static assets (the manage UI and the site's CSS/JS) are kept in assets/
-  // and copied here, since public/ is gitignored and rebuilt from scratch on
-  // every run. They are copied even if every feed failed, so the pages stay
-  // reachable. manage.js imports manage-core.js, so both must be copied next
-  // to each other for the relative import to resolve.
-  for (const name of ['manage.html', 'manage.css', 'manage.js', 'manage-core.js', 'site.css', 'site.js', 'index.js']) {
+  // Static assets are kept in assets/ and copied here, since public/ is
+  // gitignored and rebuilt from scratch on every run. They are copied even if
+  // every feed failed, so the pages stay reachable.
+  //
+  // The manage page and its assets get a build-time version in every URL: it
+  // is loaded inside the drawer, and a cached copy would otherwise hide a
+  // fresh deploy for the cache lifetime. The version changes every build.
+  const version = Date.now().toString(36);
+  const readAsset = (name) => fs.readFileSync(path.join(__dirname, 'assets', name), 'utf8');
+  const writeAsset = (name, text) => fs.writeFileSync(path.join(OUTPUT_DIR, name), text, 'utf8');
+  writeAsset('manage.css', readAsset('manage.css'));
+  writeAsset('manage-core.js', readAsset('manage-core.js'));
+  writeAsset(
+    'manage.js',
+    readAsset('manage.js').replace('./manage-core.js', `./manage-core.js?v=${version}`)
+  );
+  writeAsset(
+    'manage.html',
+    readAsset('manage.html')
+      .replace('href="manage.css"', `href="manage.css?v=${version}"`)
+      .replace('src="manage.js"', `src="manage.js?v=${version}"`)
+  );
+  writeAsset(
+    'index.js',
+    readAsset('index.js').replace('manage.html?embed=1', `manage.html?embed=1&v=${version}`)
+  );
+  for (const name of ['site.css', 'site.js']) {
     const src = path.join(__dirname, 'assets', name);
     if (fs.existsSync(src)) {
       fs.copyFileSync(src, path.join(OUTPUT_DIR, name));
