@@ -49,6 +49,16 @@ const ARCHIVE_FILE = 'archive.json';
 const EMBED = new URLSearchParams(location.search).has('embed');
 document.body.classList.toggle('embed', EMBED);
 
+// Key events inside this iframe never reach the parent page, so Escape is
+// forwarded to the drawer that embeds us.
+if (EMBED) {
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      window.parent.postMessage({ type: 'pn-close-drawer' }, window.location.origin);
+    }
+  });
+}
+
 // headBranch is the branch the current pull request lives on. When it is
 // set, the next change is pushed onto that branch instead of starting a
 // new one, so several edits made in one session end up in one pull
@@ -57,7 +67,6 @@ const state = {
   token: '',
   branch: 'main',
   config: null,
-  sha: null,
   fileSha: null,
   selected: null,
   mode: 'feed',
@@ -145,6 +154,13 @@ const loadArchive = async () => {
 // Connect
 // ---------------------------------------------------------------------------
 
+$('forgetToken').addEventListener('click', () => {
+  localStorage.removeItem('pnBroadcastToken');
+  tokenInput.value = '';
+  state.token = '';
+  show($('connectMsg'), 'Token removed from this browser.', 'ok');
+});
+
 $('connect').addEventListener('click', async () => {
   state.token = tokenInput.value.trim();
   state.branch = branchInput.value.trim() || 'main';
@@ -159,7 +175,6 @@ $('connect').addEventListener('click', async () => {
     const data = await api(
       `/repos/${REPO}/contents/${FILE}?ref=${encodeURIComponent(state.branch)}`
     );
-    state.sha = data.sha;
     state.fileSha = data.sha;
     state.headBranch = null;
     state.prUrl = null;

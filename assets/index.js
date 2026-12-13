@@ -118,10 +118,74 @@
     syncToggleAll();
   });
 
+  // Drawer tree: jump to a topic, or to one feed and filter to it.
+  const closeDrawer = () => document.getElementById('drawerClose').click();
+  for (const button of document.querySelectorAll('[data-goto-topic]')) {
+    button.addEventListener('click', () => {
+      const slug = button.getAttribute('data-goto-topic');
+      show(slug);
+      const section = sections.find((s) => s.getAttribute('data-cat') === slug);
+      if (section) setOpen(section, true, false);
+      closeDrawer();
+      if (section) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+  for (const button of document.querySelectorAll('[data-goto-feed]')) {
+    button.addEventListener('click', () => {
+      const filename = button.getAttribute('data-goto-feed');
+      const card = [...document.querySelectorAll('.feed')].find(
+        (c) => c.getAttribute('data-feed') === filename
+      );
+      const section = card ? card.closest('.category') : null;
+      if (section) {
+        show(section.getAttribute('data-cat'));
+        setOpen(section, true, false);
+        const chip = [...section.querySelectorAll('.subnav .chip')].find(
+          (c) => c.getAttribute('data-feed') === filename
+        );
+        if (chip) chip.click();
+      }
+      closeDrawer();
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
+
   const raw = (location.hash || '#all').slice(1);
   const initial = raw.startsWith('cat-') ? raw.slice(4) : raw;
   const known = tabs.some((tab) => tab.getAttribute('data-tab') === initial);
   show(known ? initial : 'all');
+})();
+
+// ---------------------------------------------------------------------------
+// Per-feed subscribe
+// ---------------------------------------------------------------------------
+(() => {
+  const copy = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Older browsers / no clipboard permission: fall back to a selection.
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.append(area);
+      area.select();
+      let ok;
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+      area.remove();
+      return ok;
+    }
+  };
+  for (const button of document.querySelectorAll('.feed-sub')) {
+    button.addEventListener('click', async () => {
+      const ok = await copy(button.getAttribute('data-url') || '');
+      button.textContent = ok ? 'Copied' : 'Copy failed';
+      setTimeout(() => { button.textContent = 'RSS'; }, 1500);
+    });
+  }
 })();
 
 // ---------------------------------------------------------------------------
@@ -172,6 +236,11 @@
   backdrop.addEventListener('click', shut);
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') shut();
+  });
+  // Escape pressed inside the embedded manage page arrives as a message.
+  window.addEventListener('message', (event) => {
+    if (event.origin !== location.origin) return;
+    if (event.data && event.data.type === 'pn-close-drawer') shut();
   });
 
   // Touch: a left swipe on the drawer chrome closes it. Touches inside the

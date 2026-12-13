@@ -340,7 +340,23 @@ body {
    neutral for the description, and the lightest for the per-item meta. */
 .feed h3 a { color: var(--accent-ink); text-decoration: none; }
 .feed h3 a:hover { color: var(--fg); text-decoration: underline; }
+.feed-actions { display: inline-flex; align-items: center; gap: 0.4rem; }
 .feed .count { color: var(--muted); font-family: var(--font-mono); font-size: 0.7rem; font-weight: normal; text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap; }
+.feed-sub {
+  font: inherit;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.1rem 0.45rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.feed-sub:hover { border-color: var(--accent); background: var(--card); }
 .feed .desc { color: var(--fg-soft); font-size: 0.76rem; margin: 0.35rem 0; }
 .feed ul { list-style: none; margin: 0; padding: 0; }
 .feed li { padding: 0.5rem 0; border-top: 1px solid var(--border); border-radius: 4px; }
@@ -440,6 +456,34 @@ footer a { color: var(--muted); }
 .drawer-head h2 { margin: 0; font-size: 1rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 .drawer-close { font: inherit; font-size: 0.85rem; font-weight: 600; padding: 0.35rem 0.6rem; color: var(--fg); background: var(--card); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
 .drawer-hint { margin: 0.4rem 0 0.75rem; color: var(--muted); font-size: 0.82rem; }
+.drawer-browse { margin: 0 0 0.75rem; }
+.drawer-browse summary { cursor: pointer; font-weight: 600; font-size: 0.85rem; color: var(--muted); }
+.drawer-tree { margin-top: 0.5rem; max-height: 40vh; overflow: auto; }
+.tree-topic { margin-top: 0.6rem; }
+.tree-link {
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--fg);
+  background: none;
+  border: 0;
+  padding: 0.15rem 0;
+  cursor: pointer;
+  text-align: left;
+}
+.tree-topic-link {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.tree-topic-link::before { content: ''; width: 4px; height: 1em; background: var(--cat, var(--muted)); border-radius: 2px; }
+.tree-topic ul { list-style: none; margin: 0.1rem 0 0 0.9rem; padding: 0; border-left: 1px solid var(--border); }
+.tree-topic li { padding-left: 0.5rem; }
+.tree-topic .tree-link:hover { text-decoration: underline; }
 .drawer-slot { flex: 1; min-height: 0; }
 .drawer-slot iframe { width: 100%; height: 100%; min-height: 60vh; min-height: 60dvh; border: 0; border-radius: 8px; background: var(--card); }
 @supports (backdrop-filter: blur(2px)) {
@@ -459,4 +503,15 @@ footer a { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   .drawer { transition: none; }
   .tabs a, .subnav .chip, .menu-btn, .subscribe, .feed-more, .drawer-close, .cat-toggle, .feed li, .archive li { transition: none; }
+}
+/* Print: the content, not the controls. Sections and feeds are opened up. */
+@media print {
+  body { color: #000; background: #fff; }
+  .tabs, .subnav, .menu-btn, .drawer, .drawer-backdrop, .feed-sub, .feed-more, footer { display: none !important; }
+  .cat-body[hidden] { display: block !important; }
+  .feed-extra[hidden] { display: list-item !important; }
+  .category, .hero, .feed, .archive { break-inside: avoid; box-shadow: none; }
+  .category { background: #fff; border: 1px solid #999; }
+  .feed { background: #fff; border-left: 1px solid #999; }
+  a { color: #000; }
 }

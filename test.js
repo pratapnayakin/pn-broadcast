@@ -608,6 +608,10 @@ const {
   assert(pages.html.includes('id="toggleAll"'), 'an expand/collapse-all control exists');
   assert(pages.html.includes('data-feed="rourkela-crime"'), 'cards carry a feed id for filtering');
   assert(pages.html.includes('chip-count'), 'sub-topic chips show their item counts');
+  assert(pages.html.includes('class="feed-sub"'), 'every feed card has a subscribe action');
+  assert(pages.html.includes('/rourkela.xml"'), 'the subscribe action holds the absolute RSS URL');
+  assert(pages.html.includes('data-goto-topic="rourkela"'), 'the drawer tree links topics');
+  assert(pages.html.includes('data-goto-feed="rourkela-crime"'), 'the drawer tree links feeds');
   assert(pages.html.includes('dir="auto"'), 'feed text declares auto direction for RTL languages');
   assert(
     !buildPages([results[0]], [categories[0]]).html.includes('data-subnav'),

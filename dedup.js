@@ -592,7 +592,10 @@ function renderFeedCard(result) {
             <h3 dir="auto">
               <a href="${escapeText(feed.filename)}.xml">${escapeText(feed.title)}</a>
             </h3>
-            <span class="count">${shown.length} of ${result.total ?? result.items.length} unique</span>
+            <span class="feed-actions">
+              <span class="count">${shown.length} of ${result.total ?? result.items.length} unique</span>
+              <button type="button" class="feed-sub" data-url="${escapeText(SITE_URL)}/${escapeText(feed.filename)}.xml" aria-label="Copy the RSS link for ${escapeText(feed.title)}">RSS</button>
+            </span>
           </div>
           <p class="desc" dir="auto">${escapeText(feed.description)}</p>
           <ul>${rows}
@@ -664,6 +667,28 @@ function renderCategory(cat, results, totalItems, emptyNote, failed = []) {
           ${body}
         </div>
       </section>`;
+}
+
+/**
+ * The reader's topic tree inside the drawer: every visible section with the
+ * feeds that have items. The entries are buttons, wired in index.js, so a
+ * feed can open its section and filter to itself.
+ */
+function renderTopicTree(cats, byFilename) {
+  return cats
+    .map((cat) => {
+      const feeds = (cat.filenames || [])
+        .map((name) => byFilename[name])
+        .filter((r) => r && r.items.length > 0)
+        .map((r) => `<li><button type="button" class="tree-link" data-goto-feed="${escapeText(r.feed.filename)}">${escapeText(r.feed.title)}</button></li>`)
+        .join('');
+      return `
+        <div class="tree-topic">
+          <button type="button" class="tree-link tree-topic-link" data-goto-topic="${escapeText(cat.slug)}" style="--cat:${escapeText(cat.accent)}">${escapeText(cat.label)}</button>
+          <ul>${feeds}</ul>
+        </div>`;
+    })
+    .join('');
 }
 
 /** Sticky tab bar. Plain anchors scroll without JS; the inline script below
@@ -811,7 +836,8 @@ function buildArchiveHtml(cat, items) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="All ${escapeText(String(items.length))} ${escapeText(cat.label)} stories, deduplicated. PN Broadcast.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23e86a17'/><circle cx='10' cy='22' r='3' fill='white'/><path d='M6 14a10 10 0 0 1 10 10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/><path d='M6 7a17 17 0 0 1 17 17' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/></svg>">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23e86a17'/><circle cx='10' cy='22' r='3' fill='white'/><path d='M6 14a10 10 0 0 1 10 10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/><path d='M6 7a17 17 0 0 1 17 17' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/></svg>">
   <title>${escapeText(cat.label)} - all stories - PN Broadcast</title>
   <link rel="stylesheet" href="site.css">
 </head>
@@ -909,10 +935,13 @@ function buildPages(results, categories, failures = []) {
   const sections = [];
   const shownCats = [];
   const archives = [];
+  // The page-filtered results, so the drawer tree never links to an empty card.
+  const shownByFilename = {};
   for (const cat of visibleCats) {
     const catResults = pageResults(
       (cat.filenames || []).map((f) => byFilename[f]).filter(Boolean)
     );
+    for (const result of catResults) shownByFilename[result.feed.filename] = result;
     const failed = (cat.filenames || []).map((name) => failedByFilename.get(name)).filter(Boolean);
     if (catResults.length === 0 && failed.length === 0) continue;
     const items = buildCategoryItems(cat, byFilename);
@@ -955,7 +984,8 @@ function buildPages(results, categories, failures = []) {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="PN Broadcast - deduped RSS feeds for Rourkela, Odisha, AI and web dev. Same story, many publishers, one headline.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23e86a17'/><circle cx='10' cy='22' r='3' fill='white'/><path d='M6 14a10 10 0 0 1 10 10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/><path d='M6 7a17 17 0 0 1 17 17' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/></svg>">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23e86a17'/><circle cx='10' cy='22' r='3' fill='white'/><path d='M6 14a10 10 0 0 1 10 10' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/><path d='M6 7a17 17 0 0 1 17 17' stroke='white' stroke-width='3' fill='none' stroke-linecap='round'/></svg>">
   <title>PN Broadcast</title>
   <link rel="stylesheet" href="site.css">
 </head>
@@ -988,10 +1018,16 @@ function buildPages(results, categories, failures = []) {
   <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
   <aside class="drawer" id="sidePanel" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true">
     <div class="drawer-head">
-      <h2 id="drawerTitle">Manage feeds</h2>
-      <button class="drawer-close" id="drawerClose" aria-label="Close the feed manager">Close</button>
+      <h2 id="drawerTitle">Topics and tools</h2>
+      <button class="drawer-close" id="drawerClose" aria-label="Close the menu">Close</button>
     </div>
-    <p class="drawer-hint">Add, edit or remove feeds and topics. Changes open a pull request you review and merge on GitHub.</p>
+    <p class="drawer-hint">Jump to a topic or feed, or manage the list. Changes open a pull request you review and merge on GitHub.</p>
+    <details class="drawer-browse">
+      <summary>Browse topics and feeds</summary>
+      <nav class="drawer-tree" aria-label="Topics and feeds">
+        ${renderTopicTree(shownCats, shownByFilename)}
+      </nav>
+    </details>
     <div class="drawer-slot" id="manageSlot"></div>
   </aside>
 <script src="site.js"></script>
@@ -1313,7 +1349,7 @@ async function main() {
     'index.js',
     readAsset('index.js').replace('manage.html?embed=1', `manage.html?embed=1&v=${version}`)
   );
-  for (const name of ['site.css', 'site.js']) {
+  for (const name of ['site.css', 'site.js', 'favicon-32.png']) {
     const src = path.join(__dirname, 'assets', name);
     if (fs.existsSync(src)) {
       fs.copyFileSync(src, path.join(OUTPUT_DIR, name));
