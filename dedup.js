@@ -999,7 +999,7 @@ function buildPages(results, categories, failures = []) {
         </h1>
         <button class="menu-btn" id="menuBtn" aria-label="Open the feed manager" aria-expanded="false" aria-controls="sidePanel" title="Open the menu">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          Manage
+          <span class="menu-label">Manage</span>
         </button>
       </div>
       <p class="tagline">Same story, many publishers - one headline.</p>
